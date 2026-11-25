@@ -65,6 +65,7 @@ import type {
     translateWinType,
     功能,
 } from "../ShareTypes";
+import { createClipWindowState } from "./clip-window-state";
 import { createDingPollingLoop } from "./ding-loop";
 import { isSafeExternalUrl, safeOpenExternal } from "./open-url";
 
@@ -514,7 +515,11 @@ const 快捷键函数: Record<keyof setting["快捷键"], () => void> = {
         lianPai();
     },
     结束广截屏: () => {
-        mainSend(clipWindow?.webContents, "clip_stop_long", []);
+        mainSend(
+            clipWindowState.getWindow()?.webContents,
+            "clip_stop_long",
+            [],
+        );
     },
     剪贴板贴图: () => dingFromClipBoard(),
     主页面: () => createMainWindow({ type: "text", content: "" }),
@@ -840,7 +845,7 @@ app.whenReady().then(() => {
     // tmp目录
     if (!existsSync(tmpDir)) mkdir(tmpDir, () => {});
     if (keepClip) {
-        clipWindow = createClipWindow();
+        clipWindowState.initWindow();
     } else {
         new BrowserWindow({ show: false });
     }
@@ -1060,56 +1065,16 @@ function pushLog(op: (typeof logs)[0]) {
 }
 
 // 截屏窗口
-let clipWindow: BrowserWindow | null = null;
-let clipWindowLoaded = false;
-const getClipWin = async () => {
-    console.log("[GET_CLIP_WIN_ENTER]");
-    if (clipWindow && !clipWindow.isDestroyed()) {
-        const loading = clipWindow.webContents.isLoading();
+const clipWindowState = createClipWindowState({
+    createWindow: createClipWindow,
+    timeoutMs: 1200,
+    onFinishLoad: (_clipWindow) => {
         console.log(
-            `[GET_CLIP_WIN_STATE] clipWindowLoaded=${clipWindowLoaded} isLoading=${loading}`,
+            `[CLIP_WINDOW_LOAD] did-finish-load SUCCESS url=${_clipWindow.webContents.getURL()} isLoading=${_clipWindow.webContents.isLoading()} webContentsId=${_clipWindow.webContents.id} windowId=${_clipWindow.id}`,
         );
-        if (clipWindowLoaded || !loading) {
-            clipWindowLoaded = true;
-            console.log(
-                "[GET_CLIP_WIN_RETURN] Immediate return existing ready window",
-            );
-            return clipWindow;
-        }
-    }
-    if (!clipWindow || clipWindow.isDestroyed()) {
-        console.log("[GET_CLIP_WIN_STATE] Creating new clip window");
-        clipWindow = createClipWindow();
-    }
-
-    return new Promise((re: (v: BrowserWindow) => void) => {
-        let resolved = false;
-        const timer = setTimeout(() => {
-            if (!resolved) {
-                resolved = true;
-                clipWindowLoaded = true;
-                console.log(
-                    "[GET_CLIP_WIN_TIMEOUT] Forced resolving after 1200ms",
-                );
-                console.log(
-                    "[GET_CLIP_WIN_RETURN] Returning window after timeout",
-                );
-                re(clipWindow as BrowserWindow);
-            }
-        }, 1200);
-
-        clipWindow?.webContents.once("did-finish-load", () => {
-            if (!resolved) {
-                resolved = true;
-                clearTimeout(timer);
-                clipWindowLoaded = true;
-                console.log("[GET_CLIP_WIN_RESOLVE] did-finish-load triggered");
-                console.log("[GET_CLIP_WIN_RETURN] Returning window on load");
-                return re(clipWindow as BrowserWindow);
-            }
-        });
-    });
-};
+    },
+});
+const getClipWin = () => clipWindowState.getReadyWindow();
 /** 初始化截屏后台窗口 */
 function createClipWindow() {
     const _clipWindow = new BrowserWindow({
@@ -1161,12 +1126,6 @@ function createClipWindow() {
         });
         if (id === 0) exitFullScreen();
         if (id === 1) app.exit();
-    });
-    _clipWindow.webContents.once("did-finish-load", () => {
-        clipWindowLoaded = true;
-        console.log(
-            `[CLIP_WINDOW_LOAD] did-finish-load SUCCESS url=${_clipWindow.webContents.getURL()} isLoading=${_clipWindow.webContents.isLoading()} webContentsId=${_clipWindow.webContents.id} windowId=${_clipWindow.id}`,
-        );
     });
     _clipWindow.webContents.on("console-message", (d) => {
         console.log(`[CLIP_RENDERER][${d.level}] ${d.message}`);
@@ -1435,7 +1394,7 @@ async function sendCaptureEvent(
 
     const win = await getClipWin();
     console.log(
-        `[CLIP_INIT] requestId=${requestId} clipWindowLoaded=${clipWindowLoaded}, isVisible=${win?.isVisible()}`,
+        `[CLIP_INIT] requestId=${requestId} clipWindowLoaded=${clipWindowState.isLoaded()}, isVisible=${win?.isVisible()}`,
     );
     console.log(
         `[CLIP_IMAGE_INJECT] requestId=${requestId} bufferLength=${data?.length || 0}`,
@@ -1453,23 +1412,21 @@ async function sendCaptureEvent(
 function exitFullScreen() {
     const timestamp = new Date().toISOString();
     console.log(`[${timestamp}][MAIN] SCREENSHOT_OVERLAY_CLOSE`);
+    const win = clipWindowState.getWindow();
     if (keepClip) {
-        clipWindow?.setSimpleFullScreen(false);
-        clipWindow?.hide();
-        try {
-            clipWindow?.reload();
-        } catch {}
+        win?.setSimpleFullScreen(false);
+        win?.hide();
+        clipWindowState.reloadWindow();
     } else {
-        clipWindow?.close();
-        clipWindow = null;
-        clipWindowLoaded = false;
+        clipWindowState.closeWindow();
     }
 }
 
 /** 隐藏截屏窗口 */
 function hideClip() {
-    clipWindow?.setSimpleFullScreen(false);
-    clipWindow?.hide();
+    const win = clipWindowState.getWindow();
+    win?.setSimpleFullScreen(false);
+    win?.hide();
 }
 
 /** 快速截屏 */
@@ -1522,8 +1479,10 @@ function lianPai(d = store.get("连拍.间隔"), maxN = store.get("连拍.数"))
 }
 
 mainOn("reloadMainFromSetting", () => {
-    if (clipWindow && !clipWindow.isDestroyed() && !clipWindow.isVisible())
-        clipWindow.reload();
+    const win = clipWindowState.getWindow();
+    if (win && !win.isDestroyed() && !win.isVisible()) {
+        clipWindowState.reloadWindow();
+    }
 });
 mainOn("getDefaultSetting", async () => {
     return defaultSetting;
