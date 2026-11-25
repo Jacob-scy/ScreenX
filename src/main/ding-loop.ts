@@ -2,12 +2,27 @@ export interface DingPollingLoopOptions {
     intervalMs?: number;
     hasActiveWindows: () => boolean;
     onTick: () => void;
+    onStop?: () => void;
 }
 
 export interface DingPollingLoop {
     start: () => void;
     stop: () => void;
     isRunning: () => boolean;
+}
+
+export interface DingClickThroughControllerOptions {
+    getShortcutKey: () => string;
+    registerShortcut: (key: string, handler: () => void) => unknown;
+    unregisterShortcut: (key: string) => void;
+    applyIgnoreMouseEvents: (ignore: boolean) => void;
+}
+
+export interface DingClickThroughController {
+    register: () => void;
+    cleanup: () => void;
+    resolveIgnore: (hoverIgnore: boolean) => boolean;
+    getForceState: () => boolean | null;
 }
 
 /**
@@ -23,7 +38,9 @@ export function createDingPollingLoop(
     let running = false;
 
     function stop() {
-        if (!running && timer === null) {
+        const wasActive = running || timer !== null;
+        if (!wasActive) {
+            options.onStop?.();
             return;
         }
         running = false;
@@ -31,6 +48,7 @@ export function createDingPollingLoop(
             clearTimeout(timer);
             timer = null;
         }
+        options.onStop?.();
     }
 
     function step() {
@@ -65,5 +83,57 @@ export function createDingPollingLoop(
         start,
         stop,
         isRunning: () => running,
+    };
+}
+
+/**
+ * 管理贴图“强制鼠标穿透”全局快捷键与穿透覆盖状态：
+ * - 记录注册时的真实快捷键字符串（避免运行期改设置后注销错键）
+ * - 全部贴图关闭时幂等注销全局快捷键，并将强制穿透状态重置回 null（恢复自动悬停穿透）
+ */
+export function createDingClickThroughController(
+    options: DingClickThroughControllerOptions,
+): DingClickThroughController {
+    let forceThrough: boolean | null = null;
+    let registeredKey = "";
+
+    function cleanup() {
+        forceThrough = null;
+        if (!registeredKey) {
+            return;
+        }
+        const keyToUnregister = registeredKey;
+        registeredKey = "";
+        try {
+            options.unregisterShortcut(keyToUnregister);
+        } catch {}
+    }
+
+    function register() {
+        cleanup();
+        const key = (options.getShortcutKey() || "").trim();
+        if (!key) {
+            return;
+        }
+        try {
+            const ok = options.registerShortcut(key, () => {
+                forceThrough = !forceThrough;
+                options.applyIgnoreMouseEvents(forceThrough);
+            });
+            if (ok !== false) {
+                registeredKey = key;
+            }
+        } catch {}
+    }
+
+    function resolveIgnore(hoverIgnore: boolean): boolean {
+        return forceThrough === null ? hoverIgnore : forceThrough;
+    }
+
+    return {
+        register,
+        cleanup,
+        resolveIgnore,
+        getForceState: () => forceThrough,
     };
 }

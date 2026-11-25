@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDingPollingLoop } from "../src/main/ding-loop";
+import {
+    createDingClickThroughController,
+    createDingPollingLoop,
+} from "../src/main/ding-loop";
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -83,5 +86,94 @@ describe("createDingPollingLoop - 贴图鼠标穿透轮询去重与停止", () =
         expect(loop.isRunning()).toBe(true);
         vi.advanceTimersByTime(20);
         expect(onTick).toHaveBeenCalledTimes(4);
+    });
+});
+
+describe("createDingClickThroughController - 强制穿透快捷键注销与状态重置", () => {
+    it("贴图全部关闭时注销注册时的原始快捷键，并将强制穿透状态重置回 null", () => {
+        let configuredKey = "Alt+X";
+        let capturedHandler: (() => void) | null = null;
+        const registerShortcut = vi.fn((_key: string, cb: () => void) => {
+            capturedHandler = cb;
+            return true;
+        });
+        const unregisterShortcut = vi.fn();
+        const applyIgnoreMouseEvents = vi.fn();
+
+        const ctrl = createDingClickThroughController({
+            getShortcutKey: () => configuredKey,
+            registerShortcut,
+            unregisterShortcut,
+            applyIgnoreMouseEvents,
+        });
+
+        ctrl.register();
+        expect(registerShortcut).toHaveBeenCalledTimes(1);
+        expect(registerShortcut).toHaveBeenCalledWith(
+            "Alt+X",
+            expect.any(Function),
+        );
+        expect(ctrl.getForceState()).toBeNull();
+        expect(ctrl.resolveIgnore(true)).toBe(true);
+        expect(ctrl.resolveIgnore(false)).toBe(false);
+
+        // 用户触发两次快捷键：null -> true -> false（此时若不重置会导致下次贴图全屏不可点击）
+        capturedHandler!();
+        expect(ctrl.getForceState()).toBe(true);
+        expect(applyIgnoreMouseEvents).toHaveBeenLastCalledWith(true);
+        expect(ctrl.resolveIgnore(false)).toBe(true);
+
+        capturedHandler!();
+        expect(ctrl.getForceState()).toBe(false);
+        expect(applyIgnoreMouseEvents).toHaveBeenLastCalledWith(false);
+        expect(ctrl.resolveIgnore(true)).toBe(false);
+
+        // 模拟贴图期间设置里的键位被修改，关闭时仍应精确注销当初注册的 "Alt+X"
+        configuredKey = "Alt+Z";
+        ctrl.cleanup();
+        expect(unregisterShortcut).toHaveBeenCalledTimes(1);
+        expect(unregisterShortcut).toHaveBeenCalledWith("Alt+X");
+        expect(ctrl.getForceState()).toBeNull();
+        // 重新回到跟随悬停状态，不会卡死在 false
+        expect(ctrl.resolveIgnore(true)).toBe(true);
+
+        // 重复 cleanup 幂等，不会二次注销
+        ctrl.cleanup();
+        expect(unregisterShortcut).toHaveBeenCalledTimes(1);
+    });
+
+    it("与 createDingPollingLoop 联动：活跃窗口归零自动触发 cleanup", () => {
+        let activeCount = 1;
+        let toggleHandler: (() => void) | null = null;
+        const unregisterShortcut = vi.fn();
+
+        const ctrl = createDingClickThroughController({
+            getShortcutKey: () => "Ctrl+Shift+T",
+            registerShortcut: (_k, cb) => {
+                toggleHandler = cb;
+                return true;
+            },
+            unregisterShortcut,
+            applyIgnoreMouseEvents: () => {},
+        });
+
+        const loop = createDingPollingLoop({
+            intervalMs: 10,
+            hasActiveWindows: () => activeCount > 0,
+            onTick: () => {},
+            onStop: () => ctrl.cleanup(),
+        });
+
+        ctrl.register();
+        loop.start();
+        toggleHandler!();
+        expect(ctrl.getForceState()).toBe(true);
+
+        // 关闭全部贴图窗口
+        activeCount = 0;
+        vi.advanceTimersByTime(10);
+        expect(loop.isRunning()).toBe(false);
+        expect(unregisterShortcut).toHaveBeenCalledWith("Ctrl+Shift+T");
+        expect(ctrl.getForceState()).toBeNull();
     });
 });

@@ -66,7 +66,10 @@ import type {
     功能,
 } from "../ShareTypes";
 import { createClipWindowState } from "./clip-window-state";
-import { createDingPollingLoop } from "./ding-loop";
+import {
+    createDingClickThroughController,
+    createDingPollingLoop,
+} from "./ding-loop";
 import { isSafeExternalUrl, safeOpenExternal } from "./open-url";
 
 app.setName("ScreenX");
@@ -1653,6 +1656,16 @@ function dingObj() {
 
 // ding窗口
 const dingwindowList = dingObj();
+const dingClickThroughController = createDingClickThroughController({
+    getShortcutKey: () => store.get("贴图.强制鼠标穿透"),
+    registerShortcut: (key, handler) => globalShortcut.register(key, handler),
+    unregisterShortcut: (key) => globalShortcut.unregister(key),
+    applyIgnoreMouseEvents: (ignore) => {
+        for (const [_, win] of dingwindowList.entries()) {
+            win.win.setIgnoreMouseEvents(ignore);
+        }
+    },
+});
 const dingPollingLoop = createDingPollingLoop({
     intervalMs: 10,
     hasActiveWindows: () => dingwindowList.entries().length > 0,
@@ -1665,6 +1678,9 @@ const dingPollingLoop = createDingPollingLoop({
                 nowXY.y - b.y,
             ]);
         }
+    },
+    onStop: () => {
+        dingClickThroughController.cleanup();
     },
 });
 
@@ -1767,22 +1783,15 @@ function createDingWindow(
     // 自动改变鼠标穿透（单例轮询，无活跃贴图窗口时自动停止）
     dingPollingLoop.start();
 }
-let dingThrogh: null | boolean = null;
 mainOn("dingIgnore", ([v]) => {
+    const ignore = dingClickThroughController.resolveIgnore(v);
     for (const [_, win] of dingwindowList.entries()) {
-        win.win.setIgnoreMouseEvents(dingThrogh === null ? v : dingThrogh);
+        win.win.setIgnoreMouseEvents(ignore);
     }
 });
 
 function forceDingThrogh() {
-    if (store.get("贴图.强制鼠标穿透")) {
-        globalShortcut.register(store.get("贴图.强制鼠标穿透"), () => {
-            dingThrogh = !dingThrogh;
-            for (const [_, win] of dingwindowList.entries()) {
-                win.win.setIgnoreMouseEvents(dingThrogh);
-            }
-        });
-    }
+    dingClickThroughController.register();
 }
 
 mainOnReflect("dingShare", ([data]) => {
