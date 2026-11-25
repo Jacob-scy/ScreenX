@@ -45,6 +45,78 @@ let _command: string | undefined;
 let commandSavePath = "/dev/shm/screenx-img.png";
 let _useXDGDesktopProtal = false;
 
+const UNQUOTED_SHELL_META = /[;|&`$<>]/;
+
+/**
+ * 将外部截屏器配置命令切分为可执行文件与参数数组（不经过 Shell 解析）：
+ * - 支持单引号与双引号包裹含空格路径，保留 Windows 路径中的反斜杠
+ * - 拒绝未加引号的管道、重定向、命令连接符等 Shell 元字符以及未闭合引号
+ */
+export function parseCommandArgv(
+    command: string,
+): { file: string; args: string[] } | null {
+    const trimmed = command.trim();
+    if (!trimmed || trimmed.includes("\n") || trimmed.includes("\r")) {
+        return null;
+    }
+
+    const tokens: string[] = [];
+    let current = "";
+    let quote: "'" | '"' | null = null;
+    let hasQuotedSegment = false;
+
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i];
+        if (quote !== null) {
+            if (ch === "\\" && trimmed[i + 1] === quote) {
+                current += quote;
+                i++;
+            } else if (ch === quote) {
+                quote = null;
+            } else {
+                current += ch;
+            }
+            continue;
+        }
+
+        if (ch === "'" || ch === '"') {
+            quote = ch;
+            hasQuotedSegment = true;
+            continue;
+        }
+
+        if (/\s/.test(ch)) {
+            if (current.length > 0 || hasQuotedSegment) {
+                tokens.push(current);
+                current = "";
+                hasQuotedSegment = false;
+            }
+            continue;
+        }
+
+        if (UNQUOTED_SHELL_META.test(ch)) {
+            return null;
+        }
+
+        current += ch;
+    }
+
+    if (quote !== null) {
+        return null;
+    }
+    if (current.length > 0 || hasQuotedSegment) {
+        tokens.push(current);
+    }
+    if (tokens.length === 0 || !tokens[0]) {
+        return null;
+    }
+
+    return {
+        file: tokens[0],
+        args: tokens.slice(1),
+    };
+}
+
 function init(
     command: { c: string; path?: string },
     feedback?: (m: string) => string,
@@ -117,7 +189,7 @@ async function dispaly2screen(
     if (!buffer && _command) {
         const fs = require("node:fs") as typeof import("node:fs");
         // biome-ignore format:
-        const { execSync } = require("node:child_process") as typeof import("node:child_process");
+        const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
         const x: ReturnData = {
             bounds: displays?.[0]?.bounds ?? {
                 x: 0,
@@ -131,9 +203,15 @@ async function dispaly2screen(
             capture: async () => {
                 const command = _command as string;
                 try {
+                    const parsed = parseCommandArgv(command);
+                    if (!parsed) {
+                        throw new Error("Invalid screenshot command");
+                    }
                     const path = commandSavePath;
                     fs.rm(path, () => {});
-                    execSync(command, {});
+                    execFileSync(parsed.file, parsed.args, {
+                        windowsHide: true,
+                    });
                     buffer = fs.readFileSync(path);
                     fs.rm(path, () => {});
                 } catch (error) {
