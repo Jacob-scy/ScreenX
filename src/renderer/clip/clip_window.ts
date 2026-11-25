@@ -5,6 +5,7 @@ import hotkeys from "hotkeys-js";
 import { ele2jsKeyCode, jsKeyCodeDisplay } from "../../../lib/key";
 import open_with from "../../../lib/open_with";
 import store from "../../../lib/store/renderStore";
+import { writeTempScreenshot } from "../../../lib/temp_file";
 import { t } from "../../../lib/translate/translate";
 import { writeImage, writeText } from "../lib/clipboard";
 import { Class, cssColor, getImgUrl, initStyle, setTitle } from "../root/root";
@@ -560,14 +561,10 @@ function trackLocation() {
 // 在其他应用打开
 
 function openApp() {
-    const path = require("node:path");
-    const os = require("node:os");
-    const tmpPhoto = path.join(os.tmpdir(), "/Screenshot/tmp.png");
-    const fs = require("node:fs");
     const c = getClipPhoto();
     const f = c.toDataURL().replace(/^data:image\/\w+;base64,/, "");
     const dataBuffer = Buffer.from(f, "base64");
-    fs.writeFile(tmpPhoto, dataBuffer, () => {
+    writeTempScreenshot(dataBuffer, (tmpPhoto) => {
         open_with(tmpPhoto);
     });
 }
