@@ -65,6 +65,7 @@ import type {
     translateWinType,
     功能,
 } from "../ShareTypes";
+import { createDingPollingLoop } from "./ding-loop";
 import { isSafeExternalUrl, safeOpenExternal } from "./open-url";
 
 app.setName("ScreenX");
@@ -1661,6 +1662,9 @@ function dingObj() {
             obj.set(id, v);
             v.win.on("closed", () => {
                 obj.delete(id);
+                if (obj.size === 0) {
+                    dingPollingLoop.stop();
+                }
             });
         },
         delete: (id: number) => {
@@ -1668,7 +1672,11 @@ function dingObj() {
             if (x && !x.win.isDestroyed()) {
                 x.win.close();
             }
-            return obj.delete(id);
+            const deleted = obj.delete(id);
+            if (obj.size === 0) {
+                dingPollingLoop.stop();
+            }
+            return deleted;
         },
         entries: () => {
             return Array.from(obj.entries()).filter(
@@ -1686,6 +1694,20 @@ function dingObj() {
 
 // ding窗口
 const dingwindowList = dingObj();
+const dingPollingLoop = createDingPollingLoop({
+    intervalMs: 10,
+    hasActiveWindows: () => dingwindowList.entries().length > 0,
+    onTick: () => {
+        const nowXY = screen.getCursorScreenPoint();
+        for (const [_, win] of dingwindowList.entries()) {
+            const b = win.win.getBounds();
+            mainSend(win.win.webContents, "dingMouse", [
+                nowXY.x - b.x,
+                nowXY.y - b.y,
+            ]);
+        }
+    },
+});
 
 function dingFromClipBoard() {
     const img = clipboard.readImage();
@@ -1783,19 +1805,8 @@ function createDingWindow(
             ]);
         }
     }
-    // 自动改变鼠标穿透
-    function dingClickThrough() {
-        const nowXY = screen.getCursorScreenPoint();
-        for (const [_, win] of dingwindowList.entries()) {
-            const b = win.win.getBounds();
-            mainSend(win.win.webContents, "dingMouse", [
-                nowXY.x - b.x,
-                nowXY.y - b.y,
-            ]);
-        }
-        setTimeout(dingClickThrough, 10);
-    }
-    dingClickThrough();
+    // 自动改变鼠标穿透（单例轮询，无活跃贴图窗口时自动停止）
+    dingPollingLoop.start();
 }
 let dingThrogh: null | boolean = null;
 mainOn("dingIgnore", ([v]) => {
