@@ -332,3 +332,83 @@ describe("store 通道经单入口分发（与 main.ts 同款接线）", () => {
         expect(event.returnValue).toBe("config-value");
     });
 });
+
+describe("sendSync returnValue 全路径赋值兜底（防止渲染进程永久阻塞）", () => {
+    function makeSetterTrackedEvent(pageUrl: string) {
+        let assignedValue: unknown = Symbol("unassigned");
+        const setterSpy = vi.fn((v: unknown) => {
+            assignedValue = v;
+        });
+        const raw: {
+            sender: { getURL: () => string };
+            senderFrame: { url: string };
+            returnValue?: unknown;
+        } = {
+            sender: { getURL: () => pageUrl },
+            senderFrame: { url: "" },
+        };
+        Object.defineProperty(raw, "returnValue", {
+            get: () => assignedValue,
+            set: setterSpy,
+            enumerable: true,
+            configurable: true,
+        });
+        return {
+            event: raw as unknown as Electron.IpcMainEvent,
+            setterSpy,
+        };
+    }
+
+    it("回调返回非 undefined 值时，returnValue setter 仅以该值调用一次", async () => {
+        mainOn("userDataPath", () => "D:/ScreenX/userData");
+        const { event, setterSpy } = makeSetterTrackedEvent(
+            "file:///app/setting.html",
+        );
+        await dispatch(event, "userDataPath", []);
+        expect(setterSpy).toHaveBeenCalledTimes(1);
+        expect(setterSpy).toHaveBeenCalledWith("D:/ScreenX/userData");
+        expect(event.returnValue).toBe("D:/ScreenX/userData");
+    });
+
+    it("void 通道或回调返回 undefined 时，returnValue setter 仍被调用并赋为 undefined", async () => {
+        mainOn("move_user_data", () => {});
+        const { event, setterSpy } = makeSetterTrackedEvent(
+            "file:///app/setting.html",
+        );
+        await dispatch(event, "move_user_data", ["D:/ScreenX/portable"]);
+        expect(setterSpy).toHaveBeenCalledTimes(1);
+        expect(setterSpy).toHaveBeenCalledWith(undefined);
+        expect(event.returnValue).toBeUndefined();
+    });
+
+    it("回调抛出异常时，returnValue setter 仍被调用并赋为 undefined", async () => {
+        mainOn("clip_save", () => {
+            throw new Error("dialog crashed");
+        });
+        const { event, setterSpy } = makeSetterTrackedEvent(
+            "file:///app/capture.html",
+        );
+        await dispatch(event, "clip_save", ["png"]);
+        expect(setterSpy).toHaveBeenCalledTimes(1);
+        expect(setterSpy).toHaveBeenCalledWith(undefined);
+    });
+
+    it("zod 校验失败、未注册 key、不可信来源均触发 returnValue setter 兜底", async () => {
+        mainOn("windowMax", () => {}, z.tuple([]));
+
+        const badSchema = makeSetterTrackedEvent("file:///app/editor.html");
+        await dispatch(badSchema.event, "windowMax", ["unexpected-arg"]);
+        expect(badSchema.setterSpy).toHaveBeenCalledTimes(1);
+        expect(badSchema.setterSpy).toHaveBeenCalledWith(undefined);
+
+        const unknownKey = makeSetterTrackedEvent("file:///app/editor.html");
+        await dispatch(unknownKey.event, "non_existent_channel", []);
+        expect(unknownKey.setterSpy).toHaveBeenCalledTimes(1);
+        expect(unknownKey.setterSpy).toHaveBeenCalledWith(undefined);
+
+        const untrusted = makeSetterTrackedEvent("https://evil.example.com/");
+        await dispatch(untrusted.event, "windowMax", []);
+        expect(untrusted.setterSpy).toHaveBeenCalledTimes(1);
+        expect(untrusted.setterSpy).toHaveBeenCalledWith(undefined);
+    });
+});

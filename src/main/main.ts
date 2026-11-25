@@ -1205,17 +1205,15 @@ mainOn("clip_save", async ([type]) => {
         filters: [{ name: t("图像"), extensions: [type] }],
     });
 
-    if (x.filePath) {
-    } else {
+    if (!x.filePath) {
         new Notification({
             title: `${app.name} ${t("保存文件失败")}`,
             body: t("用户已取消保存"),
             icon: join(runPath, "assets/logo/64x64.png"),
         }).show();
-        clipWindow?.show();
-        clipWindow?.setSimpleFullScreen(true);
+        await fullScreen();
     }
-    return x.filePath;
+    return x.filePath || "";
 });
 mainOn("clip_ding", ([img, type, rect]) => {
     createDingWindow(rect.x, rect.y, rect.w, rect.h, img, type);
@@ -2294,7 +2292,7 @@ mainOn("save_file_path", async ([type]) => {
         defaultPath: savedPath ? defaultPath : undefined,
         filters: [{ name: t("图像"), extensions: [type] }],
     });
-    return x.filePath;
+    return x.filePath || "";
 });
 
 mainOn("ok_save", ([arg]) => {

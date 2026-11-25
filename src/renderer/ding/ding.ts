@@ -525,11 +525,15 @@ function save(id: string) {
         "base64",
     );
     renderSend("windowTopest", [false]);
-    const save = renderSendSync("save_file_path", ["png"]);
-    renderSend("windowTopest", [true]);
-    if (!save) return;
-    fs.writeFileSync(save, b);
-    renderSend("ok_save", [save]);
+    let savePath = "";
+    try {
+        savePath = renderSendSync("save_file_path", ["png"]);
+    } finally {
+        renderSend("windowTopest", [true]);
+    }
+    if (!savePath) return;
+    fs.writeFileSync(savePath, b);
+    renderSend("ok_save", [savePath]);
 }
 function edit(id: string) {
     const b = Buffer.from(

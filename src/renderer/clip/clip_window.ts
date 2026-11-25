@@ -928,7 +928,11 @@ function runSave() {
         type = store.get("保存.默认格式");
         renderSend("clip_hide", []);
         const p = renderSendSync("save_file_path", [type]);
-        save(p);
+        if (p) {
+            save(p);
+        } else {
+            renderSend("clip_show", []);
+        }
         return;
     }
     showSaveBar(true);

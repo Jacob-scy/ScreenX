@@ -321,31 +321,39 @@ export function createIpcMainHandler() {
         key: unknown,
         data: unknown,
     ): Promise<void> => {
-        if (!isTrustedIpcSender(event)) {
-            console.warn(
-                `[ipc] 已拒绝不可信来源的 IPC 消息: key=${String(key)} url=${getSenderUrl(event)}`,
-            );
-            return;
-        }
-        const callbacks = mainOnData.get(key as string);
-        if (callbacks) {
-            for (const callback of callbacks) {
-                try {
-                    const result = await callback(data, event);
-                    if (result !== undefined) {
-                        event.returnValue = result;
-                    }
-                } catch (error) {
-                    // 同步通道（sendSync）下，未捕获异常会导致 returnValue 永不设置、
-                    // 渲染进程无限期挂起，因此在此兜底并记录栈信息
-                    console.error(
-                        `[ipc] 处理器抛出异常: key=${String(key)}`,
-                        error,
-                    );
-                }
+        let returnAssigned = false;
+        try {
+            if (!isTrustedIpcSender(event)) {
+                console.warn(
+                    `[ipc] 已拒绝不可信来源的 IPC 消息: key=${String(key)} url=${getSenderUrl(event)}`,
+                );
+                return;
             }
-        } else {
-            console.log(`ipcMain.on: ${key} not found`);
+            const callbacks = mainOnData.get(key as string);
+            if (callbacks) {
+                for (const callback of callbacks) {
+                    try {
+                        const result = await callback(data, event);
+                        if (result !== undefined) {
+                            event.returnValue = result;
+                            returnAssigned = true;
+                        }
+                    } catch (error) {
+                        // 同步通道（sendSync）下，未捕获异常会导致 returnValue 永不设置、
+                        // 渲染进程无限期挂起，因此在此捕获异常并由 finally 统一兜底赋值
+                        console.error(
+                            `[ipc] 处理器抛出异常: key=${String(key)}`,
+                            error,
+                        );
+                    }
+                }
+            } else {
+                console.log(`ipcMain.on: ${key} not found`);
+            }
+        } finally {
+            if (!returnAssigned) {
+                event.returnValue = undefined;
+            }
         }
     };
 }
