@@ -1214,11 +1214,21 @@ mainOn("trigger_long_screenshot", () => {
 
 let nativeCaptureInProgress = false;
 
-async function captureDesktopPhysicalBuffer(): Promise<Buffer | null> {
+function notifyScreenshotError() {
+    new Notification({
+        title: `${app.name} ${t("截屏失败")}`,
+        body: t("无法获取屏幕画面，请重试"),
+        icon: join(runPath, "assets/logo/64x64.png"),
+    }).show();
+}
+
+async function captureDesktopPhysicalBuffer(): Promise<
+    Buffer | "busy" | null
+> {
     if (process.platform !== "win32") return null;
     if (nativeCaptureInProgress) {
         console.warn("[NATIVE_CAPTURE_IGNORED] reason=in-progress");
-        return null;
+        return "busy";
     }
     nativeCaptureInProgress = true;
     console.log("[NATIVE_CAPTURE_START]");
@@ -1315,23 +1325,31 @@ async function startScreenshot(imgPath?: string, source = "unknown") {
     console.log(`[NATIVE_CAPTURE_BEGIN] requestId=${requestId}`);
 
     try {
-        const data = imgPath
-            ? await new Promise<Buffer | undefined>((resolve) => {
-                  readFile(imgPath, (err, buffer) => {
-                      if (err) {
-                          console.error(
-                              `[NATIVE_CAPTURE_ERROR] requestId=${requestId}:`,
-                              err,
-                          );
-                          resolve(undefined);
-                      } else {
-                          resolve(buffer);
-                      }
-                  });
-              })
-            : (await captureDesktopPhysicalBuffer()) || undefined;
+        let data: Buffer | undefined;
+        if (imgPath) {
+            data = await new Promise<Buffer | undefined>((resolve) => {
+                readFile(imgPath, (err, buffer) => {
+                    if (err) {
+                        console.error(
+                            `[NATIVE_CAPTURE_ERROR] requestId=${requestId}:`,
+                            err,
+                        );
+                        resolve(undefined);
+                    } else {
+                        resolve(buffer);
+                    }
+                });
+            });
+        } else {
+            const captured = await captureDesktopPhysicalBuffer();
+            if (captured === "busy") {
+                return;
+            }
+            data = captured || undefined;
+        }
         if (!data) {
             console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
+            notifyScreenshotError();
             return;
         }
         console.log(
@@ -1340,6 +1358,7 @@ async function startScreenshot(imgPath?: string, source = "unknown") {
         await sendCaptureEvent(data, undefined, requestId);
     } catch (error) {
         console.error(`[SCREENSHOT_ERROR] requestId=${requestId}`, error);
+        notifyScreenshotError();
     } finally {
         screenshotInProgress = false;
     }
@@ -1351,15 +1370,24 @@ async function startLongScreenshot(source = "unknown") {
         `[SCREENSHOT_REQUEST] requestId=${requestId} source=${source} type=long`,
     );
     console.log(`[SCREENSHOT_CAPTURE_START] requestId=${requestId}`);
-    const realBuf = await captureDesktopPhysicalBuffer();
-    if (!realBuf) {
-        console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
-        return;
+    try {
+        const realBuf = await captureDesktopPhysicalBuffer();
+        if (realBuf === "busy") {
+            return;
+        }
+        if (!realBuf) {
+            console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
+            notifyScreenshotError();
+            return;
+        }
+        console.log(
+            `[SCREENSHOT_CAPTURE_SUCCESS] requestId=${requestId} size=${realBuf.length} bytes (native captured)`,
+        );
+        await sendCaptureEvent(realBuf, "long", requestId);
+    } catch (error) {
+        console.error(`[SCREENSHOT_ERROR] requestId=${requestId}`, error);
+        notifyScreenshotError();
     }
-    console.log(
-        `[SCREENSHOT_CAPTURE_SUCCESS] requestId=${requestId} size=${realBuf.length} bytes (native captured)`,
-    );
-    sendCaptureEvent(realBuf, "long", requestId);
 }
 
 function showPhoto(imgPath?: string) {

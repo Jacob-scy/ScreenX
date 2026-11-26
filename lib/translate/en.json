@@ -808,5 +808,7 @@
     "a0330a": "Insufficient memory for screen recording",
     "f3e1fa": "Screen recording will automatically end",
     "bce109": "Trim head",
-    "ed1115": "Pipes, redirections, and batch files are not supported; please specify an executable file and arguments directly"
+    "ed1115": "Pipes, redirections, and batch files are not supported; please specify an executable file and arguments directly",
+    "5e4b09": "Screenshot failed",
+    "4cc169": "Unable to capture screen, please try again"
 }
