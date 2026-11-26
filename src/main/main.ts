@@ -75,6 +75,12 @@ import {
     isSafeWebNavigationUrl,
     safeOpenExternal,
 } from "./open-url";
+import {
+    LATEST_META_URLS,
+    RELEASE_PAGE_URL,
+    evaluateLatestUpdate,
+    versionCompare,
+} from "./update-check";
 
 app.setName("ScreenX");
 
@@ -1006,7 +1012,7 @@ function feedbackUrl(op?: {
     more?: string;
 }) {
     const url = new URL(
-        "https://github.com/xushengfeng/eSearch/issues/new?assignees=&labels=bug&projects=&template=bug_report.yaml",
+        "https://github.com/Jacob-scy/ScreenX/issues/new?assignees=&labels=bug&projects=&template=bug_report.yaml",
     );
     url.searchParams.append("title", op?.title || "...存在...的错误");
     url.searchParams.append("main", op?.main || "");
@@ -1026,7 +1032,7 @@ function feedbackUrl2(op?: {
     main?: string;
 }) {
     const url = new URL(
-        "https://github.com/xushengfeng/eSearch/issues/new?template=feature_request.yaml&labels=新需求",
+        "https://github.com/Jacob-scy/ScreenX/issues/new?template=feature_request.yaml&labels=新需求",
     );
     if (op?.title) url.searchParams.append("title", op.title);
     url.searchParams.append("main", op?.main || "");
@@ -2797,22 +2803,6 @@ function versionTrans() {
     }
 }
 
-function versionCompare(v1: string, v2: string) {
-    const v1Arr = v1.split("-")[0].split(".");
-    const v2Arr = v2.split("-")[0].split(".");
-    for (let i = 0; i < v1Arr.length; i++) {
-        const a = Number(v1Arr.at(i) ?? 0);
-        const b = Number(v2Arr.at(i) ?? 0);
-        if (a > b) {
-            return 1;
-        }
-        if (a < b) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
 function githubPath(url: string): {
     type: GithubUrlType;
     path: string;
@@ -2855,44 +2845,45 @@ function githubUrl(_path: string, _type: GithubUrlType | "auto" = "auto") {
 
 mainOn("githubUrl", ([p, t]) => githubUrl(p, t));
 
-function checkUpdate(s手动检查?: boolean) {
-    const version = store.get("设置版本");
-    const m = store.get("更新.模式");
-    fetch("https://api.github.com/repos/xushengfeng/eSearch/releases")
-        .then((v) => v.json())
-        .then((re) => {
-            const isDev =
-                version.includes("beta") ||
-                version.includes("alpha") ||
-                m === "dev";
-            // @ts-expect-error
-            const first = re.find((r) =>
-                isDev ? true : !r.draft && !r.prerelease,
-            );
-            let update = false;
-            const firstName = first.name;
-            if (m === "dev") {
-                if (firstName !== version) update = true;
-            } else if (m === "小版本" || s手动检查) {
-                if (versionCompare(firstName, version) > 0) update = true;
-            } else {
-                if (
-                    versionCompare(
-                        firstName.split(".").at(0)!,
-                        version.split(".").at(0)!,
-                    ) > 0
-                )
-                    update = true;
+async function fetchLatestMetadata(): Promise<unknown> {
+    let lastError: unknown;
+    for (const endpoint of LATEST_META_URLS) {
+        try {
+            const res = await fetch(endpoint);
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
             }
-            if (store.get("更新.忽略版本") !== firstName)
-                if (update) {
-                    showVersion({
-                        v: first.name,
-                        url: first.html_url,
-                    });
-                } else if (s手动检查) {
-                    showVersion();
-                }
+            return await res.json();
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    throw lastError ?? new Error("Failed to fetch latest.json");
+}
+
+function checkUpdate(s手动检查?: boolean) {
+    const version = app.getVersion();
+    const m = store.get("更新.模式");
+    fetchLatestMetadata()
+        .then((re) => {
+            const decision = evaluateLatestUpdate(re, {
+                currentVersion: version,
+                mode: m,
+                ignoreVersion: store.get("更新.忽略版本"),
+                manual: s手动检查,
+            });
+            if (decision.status === "invalid") {
+                if (s手动检查) showVersion("err");
+                return;
+            }
+            if (decision.status === "update") {
+                showVersion({
+                    v: decision.version,
+                    url: decision.url,
+                });
+            } else if (decision.status === "up-to-date" && s手动检查) {
+                showVersion();
+            }
         })
         .catch(() => {
             if (s手动检查) showVersion("err");
@@ -2902,7 +2893,7 @@ function checkUpdate(s手动检查?: boolean) {
 function showVersion(arg?: { v: string; url: string } | "err") {
     let title = "";
     let b = "";
-    let url = "https://screenx.jacobscy.xyz/release";
+    let url = RELEASE_PAGE_URL;
     if (arg) {
         if (arg === "err") {
             title = t("无法检查更新");

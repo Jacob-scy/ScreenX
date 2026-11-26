@@ -3084,12 +3084,6 @@ function translatorD(
     return promise;
 }
 
-function transSaveHelp() {
-    return a(
-        `https://github.com/xushengfeng/eSearch/blob/${packageJson.version}/docs/use/translate.md#生词本`,
-    ).add("教程帮助");
-}
-
 function textStyle(mh: number) {
     return {
         "field-sizing": "content",
@@ -3116,7 +3110,6 @@ function w文件生词本Dialog(
         addDialog,
         [
             view().add(["路径", ele("br"), filePath]),
-            transSaveHelp(),
             view().add(["模板", ele("br"), template]),
         ],
         () => resolve(null),
@@ -3178,7 +3171,6 @@ function z在线生词本Dialog(
         addDialog,
         [
             name,
-            transSaveHelp(),
             xGroup("y").add([
                 view().add([noI18n("URL"), url, ele("br"), url]),
                 view().add(["请求方式", method, ele("br"), method]),
