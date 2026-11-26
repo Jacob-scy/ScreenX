@@ -2139,13 +2139,17 @@ async function createBrowser(windowName: number, url: string) {
         if (!mainWindow.isDestroyed())
             mainSend(mainWindow.webContents, "browserLoad", [view, false]);
     });
-    searchView.webContents.on("did-fail-load", (_event, err_code, err_des) => {
-        loadBrowserErrorPage(searchView.webContents, "did-fail-load", {
-            err_code: String(err_code),
-            err_des,
-        });
-        if (dev) searchView.webContents.openDevTools();
-    });
+    searchView.webContents.on(
+        "did-fail-load",
+        (_event, err_code, err_des, _validatedURL, isMainFrame) => {
+            if (!isMainFrame || err_code === -3) return;
+            loadBrowserErrorPage(searchView.webContents, "did-fail-load", {
+                err_code: String(err_code),
+                err_des,
+            });
+            if (dev) searchView.webContents.openDevTools();
+        },
+    );
     searchView.webContents.on("render-process-gone", () => {
         loadBrowserErrorPage(searchView.webContents, "render-process-gone");
         if (dev) searchView.webContents.openDevTools();
