@@ -45,28 +45,42 @@ ScreenX 深度专注于极简、稳定、快速的日常屏幕信息提取工作
 
 ## 全局默认快捷键
 
-| 功能 | 默认快捷键 | 说明 |
-| :--- | :--- | :--- |
-| **截图 / 标注** | <kbd>Alt</kbd> + <kbd>C</kbd> | 框选截屏并展开标注工具栏 |
-| **文字识别 (OCR)** | <kbd>Alt</kbd> + <kbd>V</kbd> | 开启文本识别主工作台 |
-| **剪贴板贴图** | <kbd>Alt</kbd> + <kbd>B</kbd> | 将剪贴板图片置顶贴至桌面 |
-| **全方向滚动截图** | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | 捕获长内容并自动对齐缝合拼接 |
+| 功能 | Windows 默认快捷键 | macOS 默认快捷键 | 说明 |
+| :--- | :--- | :--- | :--- |
+| **截图 / 标注** | <kbd>Alt</kbd> + <kbd>C</kbd> | <kbd>⌃ Control</kbd> + <kbd>⇧ Shift</kbd> + <kbd>C</kbd> | 框选截屏并展开标注工具栏 |
+| **自动识别 / 取词** | <kbd>Alt</kbd> + <kbd>V</kbd> | <kbd>⌃ Control</kbd> + <kbd>⇧ Shift</kbd> + <kbd>V</kbd> | 复制当前选区文本并打开工作台 |
+| **剪贴板贴图** | <kbd>Alt</kbd> + <kbd>B</kbd> | <kbd>⌃ Control</kbd> + <kbd>⇧ Shift</kbd> + <kbd>B</kbd> | 将剪贴板图片置顶贴至桌面 |
+| **全方向滚动截图** | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | <kbd>⌃ Control</kbd> + <kbd>⇧ Shift</kbd> + <kbd>L</kbd> | 捕获长内容并自动对齐缝合拼接 |
 
-*(所有快捷键均可在系统托盘右键「设置」中根据个人习惯灵活自定义)*
+*(所有快捷键均可在系统托盘/菜单栏图标「设置」中根据个人习惯灵活自定义；macOS 默认避开 Option 组合键输入特殊字符的问题)*
 
 ---
 
 ## 下载与安装指南
 
-### 1. 官方安装版 (Setup Installer)
+### 1. Windows 官方安装版 (Setup Installer)
 - **推荐普通桌面用户使用**。
 - 下载 `ScreenX-Setup-1.0.0.exe`，双击运行，跟随安装向导完成安装。
 - 自动创建桌面与开始菜单快捷方式，支持系统标准卸载（「设置」->「应用」->「安装的应用」）。
 
-### 2. 绿色便携版 (Portable ZIP)
+### 2. Windows 绿色便携版 (Portable ZIP)
 - **适合免安装、U 盘随身携带或企业临时测试**。
 - 下载 `ScreenX-1.0.0-win.zip`，解压至任意本地目录。
 - 双击运行解压目录内的 `ScreenX.exe` 即可即开即用，运行时数据隔离，移除时直接删除文件夹即可。
+
+### 3. macOS 版 (Apple Silicon arm64 DMG)
+- **支持芯片**：Apple Silicon（M1 / M2 / M3 / M4，`arm64`）。
+- **安装步骤**：打开 `ScreenX-1.0.0-mac-arm64.dmg`，将 `ScreenX.app` 拖入 `Applications`（应用程序）目录。
+- **未公证首次打开说明**（当前安装包采用本地 ad-hoc 签名，未经过 Apple Developer 公证）：
+  - **方式一（终端一键放行，推荐）**：拖入应用程序目录后在终端执行：
+    ```bash
+    sudo xattr -cr /Applications/ScreenX.app
+    ```
+    随后直接双击打开即可。
+  - **方式二（右键打开）**：在访达（Finder）的「应用程序」中按住 <kbd>Control</kbd> 右键点击 `ScreenX.app` → 选择「打开」，若系统拦截，前往「系统设置 → 隐私与安全性」底部点击「仍要打开」。
+- **首次运行系统权限授权**：
+  1. **屏幕录制权限（截图与长截图必需）**：首次触发截图时应用会弹窗引导，前往「系统设置 → 隐私与安全性 → 录屏与系统录音」勾选 `ScreenX`（授权后按系统提示重启应用生效）。
+  2. **辅助功能权限（划词取词与自动按键监听所需）**：首次使用划词取词（<kbd>⌃</kbd>+<kbd>⇧</kbd>+<kbd>V</kbd>）时会弹窗引导，前往「系统设置 → 隐私与安全性 → 辅助功能」勾选 `ScreenX`。
 
 ---
 

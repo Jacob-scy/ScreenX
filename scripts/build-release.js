@@ -11,6 +11,53 @@ const productName = pkg.productName || 'ScreenX';
 console.log(`    产品名称: ${productName}`);
 console.log(`    发布版本: ${version}`);
 
+const os = require('os');
+
+if (process.platform === 'darwin') {
+    console.log('>>> [macOS] 编译渲染进程与主进程...');
+    execSync('pnpm run build', { stdio: 'inherit', env: process.env });
+
+    console.log('>>> [macOS] 执行 electron-builder 生成 arm64 dmg 与 zip...');
+    const macEnv = { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' };
+    execSync('pnpm exec electron-builder --mac --arm64 -p never -c electron-builder.config.js', {
+        stdio: 'inherit',
+        env: macEnv,
+    });
+
+    const buildDir = path.resolve('build');
+    const releaseDir = path.resolve('release');
+    const releaseVerDir = path.join(releaseDir, `v${version}`);
+    fs.mkdirSync(releaseVerDir, { recursive: true });
+
+    const files = fs.readdirSync(buildDir);
+    const dmgFile = files.find((f) => f.toLowerCase().endsWith('.dmg') && f.includes(productName));
+    if (dmgFile) {
+        const dstDmg = path.join(releaseVerDir, `ScreenX-${version}-mac-arm64.dmg`);
+        fs.copyFileSync(path.join(buildDir, dmgFile), dstDmg);
+        console.log(`    [OK] macOS DMG 就绪: ${dstDmg}`);
+    }
+    const macZip = files.find((f) => f.toLowerCase().endsWith('.zip') && f.includes('mac'));
+    if (macZip) {
+        const dstMacZip = path.join(releaseVerDir, `ScreenX-${version}-mac-arm64.zip`);
+        fs.copyFileSync(path.join(buildDir, macZip), dstMacZip);
+        console.log(`    [OK] macOS ZIP 就绪: ${dstMacZip}`);
+    }
+    const crypto = require('crypto');
+    const macArtifacts = [`ScreenX-${version}-mac-arm64.dmg`, `ScreenX-${version}-mac-arm64.zip`].filter((f) =>
+        fs.existsSync(path.join(releaseVerDir, f)),
+    );
+    const macSums =
+        macArtifacts
+            .map((f) => {
+                const h = crypto.createHash('sha256').update(fs.readFileSync(path.join(releaseVerDir, f))).digest('hex');
+                return `${h}  ${f}`;
+            })
+            .join('\n') + '\n';
+    fs.writeFileSync(path.join(releaseVerDir, 'SHA256SUMS-mac.txt'), macSums, 'utf8');
+    console.log('    [OK] SHA256SUMS-mac.txt 已生成');
+    process.exit(0);
+}
+
 // 设置本地构建代理（防止 electron-builder 下载 winCodeSign/nsis 失败）
 const proxy = 'http://127.0.0.1:7897';
 process.env.HTTP_PROXY = proxy;
