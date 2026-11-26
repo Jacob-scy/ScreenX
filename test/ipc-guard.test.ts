@@ -296,6 +296,30 @@ describe("store 通道 zod schema", () => {
         );
     });
 
+    it("拒绝含 __proto__ / prototype / constructor 或空段的危险点路径", () => {
+        expect(
+            storeIpcSchema.safeParse({
+                type: "set",
+                path: "__proto__.polluted",
+                value: true,
+            }).success,
+        ).toBe(false);
+        expect(
+            storeIpcSchema.safeParse({
+                type: "set",
+                path: "全局.constructor.prototype.x",
+                value: 1,
+            }).success,
+        ).toBe(false);
+        expect(
+            storeIpcSchema.safeParse({ type: "get", path: "" }).success,
+        ).toBe(false);
+        expect(
+            storeIpcSchema.safeParse({ type: "get", path: "全局..主题" })
+                .success,
+        ).toBe(false);
+    });
+
     it("storeIpcArgsSchema 拒绝包裹后的非法负载、放行合法负载", () => {
         expect(
             storeIpcArgsSchema.safeParse([{ type: "bogus" }]).success,

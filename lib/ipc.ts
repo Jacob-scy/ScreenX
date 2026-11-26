@@ -18,6 +18,7 @@ import type {
     translateWinType,
     功能,
 } from "../src/ShareTypes";
+import { isSafeStorePath } from "./store/parse";
 
 type Equals<X, Y> = (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y
     ? 1
@@ -48,10 +49,16 @@ export type StoreIpc =
     // biome-ignore lint/suspicious/noExplicitAny: 写入值随各设置项形态变化，结构由 zod schema 运行时校验
     | { type: "setAll"; value: any };
 
+const safeStorePathSchema = z.string().refine(isSafeStorePath);
+
 /** store 通道单条目负载的 zod 校验 schema（与 StoreIpc 一一对应） */
 export const storeIpcSchema = z.discriminatedUnion("type", [
-    z.object({ type: z.literal("get"), path: z.string() }),
-    z.object({ type: z.literal("set"), path: z.string(), value: z.unknown() }),
+    z.object({ type: z.literal("get"), path: safeStorePathSchema }),
+    z.object({
+        type: z.literal("set"),
+        path: safeStorePathSchema,
+        value: z.unknown(),
+    }),
     z.object({ type: z.literal("path") }),
     z.object({ type: z.literal("getAll") }),
     z.object({ type: z.literal("setAll"), value: z.unknown() }),

@@ -13,7 +13,18 @@ type data = {
 function deepMerge(target: data, source: data): data {
     const result = { ...target };
     for (const key in source) {
-        if (source[key]?.constructor === Object && target[key]?.constructor === Object) {
+        if (
+            !Object.hasOwn(source, key) ||
+            key === "__proto__" ||
+            key === "prototype" ||
+            key === "constructor"
+        ) {
+            continue;
+        }
+        if (
+            source[key]?.constructor === Object &&
+            target[key]?.constructor === Object
+        ) {
             result[key] = deepMerge(target[key] as data, source[key] as data);
         } else if (target[key] === undefined) {
             result[key] = source[key];
