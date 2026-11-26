@@ -812,5 +812,8 @@
     "a07e20": "Open System Settings",
     "b802b1": "Screen Recording Permission Required",
     "c912dc": "Screen Recording permission is required to capture the screen",
-    "f1e3a4": "Please enable ScreenX under System Settings → Privacy & Security → Screen & System Audio Recording, then retry taking a screenshot."
+    "f1e3a4": "Please enable ScreenX under System Settings → Privacy & Security → Screen & System Audio Recording, then retry taking a screenshot.",
+    "c2e1cb": "Accessibility Permission Required",
+    "1ea8da": "Accessibility permission is required to copy selected text",
+    "8543c7": "Please enable ScreenX under System Settings → Privacy & Security → Accessibility to capture selected text."
 }

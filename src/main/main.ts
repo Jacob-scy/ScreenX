@@ -28,7 +28,7 @@ import minimist from "minimist";
 
 import initScreenShots from "../renderer/screenShot/screenShot";
 
-import { exec } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import {
     cpSync,
     existsSync,
@@ -73,6 +73,7 @@ import {
 } from "./ding-loop";
 import {
     type MacMediaAccessStatus,
+    checkAndGuideMacAccessibilityPermission,
     checkAndGuideMacScreenCapturePermission,
 } from "./macos-permissions";
 import {
@@ -80,6 +81,10 @@ import {
     isSafeWebNavigationUrl,
     safeOpenExternal,
 } from "./open-url";
+import {
+    getPlatformShortcutDefaults,
+    sanitizeSaveFileName,
+} from "./platform-defaults";
 
 app.setName("ScreenX");
 
@@ -240,16 +245,109 @@ if (!store.get("硬件加速")) {
     app.disableHardwareAcceleration();
 }
 
+async function ensureMacAccessibilityPermission(): Promise<boolean> {
+    if (process.platform !== "darwin") return true;
+    return checkAndGuideMacAccessibilityPermission({
+        platform: process.platform,
+        isTrustedAccessibility: (prompt) =>
+            systemPreferences.isTrustedAccessibilityClient(prompt),
+        showGuideDialog: async () => {
+            const res = await dialog.showMessageBox({
+                type: "warning",
+                title: t("需要辅助功能权限"),
+                message: t("需要辅助功能权限才能模拟复制选区文字"),
+                detail: t(
+                    "请在“系统设置 → 隐私与安全性 → 辅助功能”中勾选 ScreenX，授权后即可使用划词取词。",
+                ),
+                buttons: [t("打开系统设置"), t("取消")],
+                defaultId: 0,
+                cancelId: 1,
+            });
+            return res.response === 0;
+        },
+        openSystemSettings: (targetUrl) => shell.openExternal(targetUrl),
+    });
+}
+
+function snapshotMacClipboard() {
+    const formats = clipboard.availableFormats();
+    const text = clipboard.readText();
+    const html = clipboard.readHTML();
+    const rtf = clipboard.readRTF();
+    const image = clipboard.readImage();
+    const hasImage = !image.isEmpty();
+    return {
+        hadContent:
+            formats.length > 0 ||
+            Boolean(text) ||
+            Boolean(html) ||
+            Boolean(rtf) ||
+            hasImage,
+        text,
+        html,
+        rtf,
+        image: hasImage ? image : undefined,
+    };
+}
+
+function restoreMacClipboard(
+    snap: ReturnType<typeof snapshotMacClipboard>,
+): void {
+    if (!snap.hadContent) {
+        clipboard.clear();
+        return;
+    }
+    const data: Electron.Data = {};
+    if (snap.text) data.text = snap.text;
+    if (snap.html) data.html = snap.html;
+    if (snap.rtf) data.rtf = snap.rtf;
+    if (snap.image) data.image = snap.image;
+    if (Object.keys(data).length > 0) {
+        clipboard.write(data);
+    }
+}
+
 /**
  * 复制选区，存在变化，回调
  */
 async function copyText(callback: (t: string) => void) {
-    const oClipboard = clipboard.readText();
     if (process.platform === "darwin") {
-        exec(
-            `osascript -e 'tell application "System Events"' -e 'delay 0.1' -e 'key code 8 using command down' -e 'end tell'`,
-        );
-    } else if (process.platform === "win32") {
+        const trusted = await ensureMacAccessibilityPermission();
+        if (!trusted) {
+            return;
+        }
+        const snap = snapshotMacClipboard();
+        clipboard.clear();
+        await sleep(60);
+        await new Promise<void>((resolve) => {
+            execFile(
+                "/usr/bin/osascript",
+                [
+                    "-e",
+                    'tell application "System Events" to key code 8 using command down',
+                ],
+                () => resolve(),
+            );
+        });
+        let selected = "";
+        for (let attempt = 0; attempt < 10; attempt++) {
+            await sleep(30);
+            selected = clipboard.readText();
+            if (selected) break;
+        }
+        let v = selected;
+        for (const i of store.get("主搜索功能.自动搜索排除")) {
+            if (selected.match(i)) {
+                v = "";
+                break;
+            }
+        }
+        restoreMacClipboard(snap);
+        callback(v);
+        return;
+    }
+    const oClipboard = clipboard.readText();
+    if (process.platform === "win32") {
         exec(`"${join(runPath, "lib/copy.exe")}"`);
     } else if (process.platform === "linux") {
         // @ts-ignore
@@ -546,9 +644,15 @@ const 快捷键函数: Record<keyof setting["快捷键"], () => void> = {
 let contextMenu: Electron.Menu | null = null;
 let tray: Tray | null = null;
 const trayIcons: Record<string, NativeImage> = {
-    macTem: nativeImage.createFromPath(
-        join(runPath, "assets/logo/bw/macIconTemplate.png"),
-    ),
+    macTem: (() => {
+        const icon = nativeImage.createFromPath(
+            join(runPath, "assets/logo/bw/macIconTemplate.png"),
+        );
+        if (process.platform === "darwin") {
+            icon.setTemplateImage(true);
+        }
+        return icon;
+    })(),
     color: nativeImage.createFromPath(join(runPath, "assets/logo/32x32.png")),
     white: nativeImage.createFromPath(
         join(runPath, "assets/logo/bw/32x32_white.png"),
@@ -610,7 +714,11 @@ app.whenReady().then(() => {
 
     if (store.get("托盘") !== "无") {
         // 托盘
-        tray = new Tray(join(runPath, "assets/logo/32x32.png"));
+        tray = new Tray(
+            process.platform === "darwin"
+                ? trayIcons.macTem
+                : join(runPath, "assets/logo/32x32.png"),
+        );
         console.log("[TRAY_CREATE]");
 
         function update() {
@@ -870,6 +978,12 @@ app.whenReady().then(() => {
 
     nativeTheme.themeSource = store.get("全局.深色模式");
 
+    if (process.platform === "darwin" && !app.isPackaged) {
+        try {
+            app.dock?.setIcon(join(runPath, "assets/logo/512x512.png"));
+        } catch {}
+    }
+
     // 菜单栏设置
     setMenu();
 
@@ -877,6 +991,18 @@ app.whenReady().then(() => {
 
     // 恢复原版行为：启动仅驻留托盘，不强制弹出主窗口
     // createMainWindow({ type: "text", content: "" });
+});
+
+app.on("activate", () => {
+    if (process.platform === "darwin") {
+        toggleMainWindowFromTray();
+    }
+});
+
+app.on("window-all-closed", () => {
+    if (process.platform === "darwin") {
+        return;
+    }
 });
 
 function setTray() {
@@ -892,7 +1018,10 @@ function setTray() {
         tray.setImage(trayIcons.black);
     }
     if (i === "跟随系统" || i === "跟随系统反") {
-        if (isMac) tray.setImage(trayIcons.macTem);
+        if (isMac) {
+            tray.setImage(trayIcons.macTem);
+            return;
+        }
     }
     if (i === "跟随系统") {
         if (nativeTheme.shouldUseDarkColors) {
@@ -1230,6 +1359,10 @@ mainOn("trigger_long_screenshot", () => {
         "[BUTTON_SCREENSHOT_CLICK] trigger_long_screenshot IPC received in main process",
     );
     startLongScreenshot("button");
+});
+mainOn("isMacAccessibilityTrusted", () => {
+    if (process.platform !== "darwin") return true;
+    return systemPreferences.isTrustedAccessibilityClient(false);
 });
 
 let nativeCaptureInProgress = false;
@@ -1837,7 +1970,14 @@ const dingClickThroughController = createDingClickThroughController({
     unregisterShortcut: (key) => globalShortcut.unregister(key),
     applyIgnoreMouseEvents: (ignore) => {
         for (const [_, win] of dingwindowList.entries()) {
-            win.win.setIgnoreMouseEvents(ignore);
+            if (isMac) {
+                win.win.setIgnoreMouseEvents(
+                    ignore,
+                    ignore ? { forward: true } : undefined,
+                );
+            } else {
+                win.win.setIgnoreMouseEvents(ignore);
+            }
         }
     },
 });
@@ -1901,6 +2041,7 @@ function createDingWindow(
                 autoHideMenuBar: true,
                 enableLargerThanScreen: true, // mac
                 hasShadow: false,
+                ...(isMac ? { hiddenInMissionControl: true } : {}),
                 webPreferences: {
                     nodeIntegration: true,
                     contextIsolation: false,
@@ -1935,9 +2076,17 @@ function createDingWindow(
                         type: d.level,
                     });
             });
-            dingWindow.setIgnoreMouseEvents(true);
-
-            dingWindow.setAlwaysOnTop(true, "screen-saver");
+            if (isMac) {
+                dingWindow.setVisibleOnAllWorkspaces(true, {
+                    visibleOnFullScreen: true,
+                });
+                dingWindow.setAlwaysOnTop(true, "screen-saver", 1);
+                dingWindow.setBounds(i.bounds);
+                dingWindow.setIgnoreMouseEvents(true, { forward: true });
+            } else {
+                dingWindow.setIgnoreMouseEvents(true);
+                dingWindow.setAlwaysOnTop(true, "screen-saver");
+            }
         }
         forceDingThrogh();
     } else {
@@ -1961,7 +2110,14 @@ function createDingWindow(
 mainOn("dingIgnore", ([v]) => {
     const ignore = dingClickThroughController.resolveIgnore(v);
     for (const [_, win] of dingwindowList.entries()) {
-        win.win.setIgnoreMouseEvents(ignore);
+        if (isMac) {
+            win.win.setIgnoreMouseEvents(
+                ignore,
+                ignore ? { forward: true } : undefined,
+            );
+        } else {
+            win.win.setIgnoreMouseEvents(ignore);
+        }
     }
 });
 
@@ -2438,7 +2594,7 @@ function getFileName() {
     ).replace("\\", "");
     const fileName =
         store.get("保存名称.前缀") + saveNameTime + store.get("保存名称.后缀");
-    return fileName;
+    return sanitizeSaveFileName(fileName, process.platform);
 }
 
 /** 提示保存成功 */
@@ -2464,7 +2620,12 @@ mainOn("noti", ([{ title, body }]) => {
 });
 
 mainOn("windowIgnoreMouse", ([arg], e) => {
-    BrowserWindow.fromWebContents(e.sender)?.setIgnoreMouseEvents(arg);
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (isMac) {
+        win?.setIgnoreMouseEvents(arg, arg ? { forward: true } : undefined);
+    } else {
+        win?.setIgnoreMouseEvents(arg);
+    }
 });
 mainOn("windowClose", (_, e) => {
     BrowserWindow.fromWebContents(e.sender)?.close();
@@ -2476,10 +2637,11 @@ mainOn("windowTop", ([top], e) => {
     BrowserWindow.fromWebContents(e.sender)?.setAlwaysOnTop(top);
 });
 mainOn("windowTopest", ([top], e) => {
-    BrowserWindow.fromWebContents(e.sender)?.setAlwaysOnTop(
-        top,
-        "screen-saver",
-    );
+    const win = BrowserWindow.fromWebContents(e.sender);
+    win?.setAlwaysOnTop(top, "screen-saver");
+    if (isMac && top) {
+        win?.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
 });
 mainOn("windowShow", (_, e) => {
     BrowserWindow.fromWebContents(e.sender)?.show();
@@ -2546,6 +2708,8 @@ nativeTheme.on("updated", () => {
     setTray();
 });
 
+const platformShortcutDefaults = getPlatformShortcutDefaults(process.platform);
+
 // 默认设置
 const defaultSetting: setting = {
     首次运行: false,
@@ -2554,13 +2718,13 @@ const defaultSetting: setting = {
     dev: false,
     保留截屏窗口: true,
     语言: { 语言: matchBestLan() },
-    托盘: "彩色",
+    托盘: platformShortcutDefaults.tray,
     快捷键: {
         自动识别: {
-            key: "Alt+V",
+            key: platformShortcutDefaults.globalShortcuts.自动识别,
         },
         截屏搜索: {
-            key: "Alt+C",
+            key: platformShortcutDefaults.globalShortcuts.截屏搜索,
         },
         选中搜索: {},
         剪贴板搜索: {},
@@ -2568,7 +2732,9 @@ const defaultSetting: setting = {
         连拍: { key: "" },
         主页面: {},
         结束广截屏: { key: "" },
-        剪贴板贴图: { key: "Alt+B" },
+        剪贴板贴图: {
+            key: platformShortcutDefaults.globalShortcuts.剪贴板贴图,
+        },
     },
     点击托盘自动截图: process.platform !== "linux",
     全局工具快捷键: {
@@ -2576,7 +2742,7 @@ const defaultSetting: setting = {
         ocr: "",
         open: "",
         ding: "",
-        long: "Alt+Shift+L",
+        long: platformShortcutDefaults.globalToolLong,
         copy: "",
         save: "",
         screens: "",
@@ -2648,12 +2814,7 @@ const defaultSetting: setting = {
         高: "",
     },
     主页面快捷键: {
-        搜索: "Ctrl+Shift+S",
-        翻译: "Ctrl+Shift+T",
-        打开链接: "Ctrl+Shift+L",
-        删除换行: "Ctrl+Enter",
-        图片区: "Ctrl+P",
-        关闭: "Ctrl+W",
+        ...platformShortcutDefaults.editorShortcuts,
     },
     其他快捷键: {
         复制颜色: "K",

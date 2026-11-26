@@ -181,6 +181,7 @@ type Message = {
     }[];
     trigger_screenshot: () => void;
     trigger_long_screenshot: () => void;
+    isMacAccessibilityTrusted: () => boolean;
 };
 
 const name = "ipc";

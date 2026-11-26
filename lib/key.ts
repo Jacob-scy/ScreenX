@@ -1,4 +1,10 @@
-export { macKeyFomat, jsKey2ele, jsKeyCodeDisplay, ele2jsKeyCode };
+export {
+    macKeyFomat,
+    jsKey2ele,
+    jsKeyCodeDisplay,
+    ele2jsKeyCode,
+    formatAcceleratorDisplay,
+};
 
 const macKeyFomat = (k: string) => {
     const m: { [key: string]: string } = {
@@ -96,6 +102,9 @@ const macKeyFomat = (k: string) => {
 };
 
 const jsKey2ele = (k: string) => {
+    if (process.platform === "darwin" && k === "Meta") {
+        return "Command";
+    }
     const m: { [key: string]: string } = {
         ArrowUp: "Up",
         ArrowDown: "Down",
@@ -179,7 +188,7 @@ for (const [k, v] of Object.entries(_map)) {
     };
 }
 
-for (let i = 0; i < 25; i++) {
+for (let i = 0; i < 26; i++) {
     const k = String.fromCharCode(65 + i);
     map[`Key${k}`] = { primary: k };
 }
@@ -223,10 +232,11 @@ for (const key of numPad) {
 }
 
 const macMap: { [key: string]: { primary: string; symble?: string } } = {
-    Control: { primary: "Control" },
-    Alt: { primary: "Option" },
+    Control: { primary: "Control", symble: "⌃" },
+    Alt: { primary: "Option", symble: "⌥" },
+    Shift: { primary: "Shift", symble: "⇧" },
     Meta: { primary: "Command", symble: "⌘" },
-    Enter: { primary: "Return" },
+    Enter: { primary: "Return", symble: "⏎" },
 };
 
 if (process.platform === "darwin")
@@ -254,8 +264,45 @@ const ele2jsKeyCode = (k: string) => {
         CmdOrCtrl: "Meta",
         Option: "Alt",
     };
+    if (process.platform === "darwin") {
+        m.Ctrl = "Control";
+        m.Cmd = "Meta";
+        m.Super = "Meta";
+        m.Return = "Enter";
+    }
     for (let i = 0; i <= 9; i++) {
         m[`num${i}`] = `Numpad${i}`;
     }
     return m[k] || k;
+};
+
+const formatAcceleratorDisplay = (
+    accel: string,
+    platform: NodeJS.Platform = process.platform,
+): string => {
+    if (!accel) return "";
+    if (platform !== "darwin") return accel;
+    const symbolLookup: Record<string, string> = {
+        Command: "⌘",
+        Cmd: "⌘",
+        Meta: "⌘",
+        Super: "⌘",
+        CommandOrControl: "⌘",
+        CmdOrCtrl: "⌘",
+        Option: "⌥",
+        Alt: "⌥",
+        Shift: "⇧",
+        Control: "⌃",
+        Ctrl: "⌃",
+        Enter: "⏎",
+        Return: "⏎",
+        Escape: "⎋",
+        Esc: "⎋",
+        Backspace: "⌫",
+    };
+    return accel
+        .split("+")
+        .filter(Boolean)
+        .map((part) => symbolLookup[part] ?? part.toUpperCase())
+        .join("");
 };

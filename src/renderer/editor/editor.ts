@@ -25,6 +25,7 @@ class tLog {
     l(_msg: string, _time?: number) {}
     clear() {}
 }
+import { formatAcceleratorDisplay } from "../../../lib/key";
 import openWith from "../../../lib/open_with";
 import store from "../../../lib/store/renderStore";
 import time_format from "../../../lib/time_format";
@@ -147,7 +148,15 @@ function iconBEl(src: IconType, title: string) {
 }
 
 const nav = ele("nav");
-const navClipBtn = button(iconBEl("screen", "截屏 (Alt+C)")).on("click", () => {
+const clipTipText =
+    process.platform === "darwin"
+        ? `${t("截屏")} (${formatAcceleratorDisplay(store.get("快捷键.截屏搜索.key") || "Control+Shift+C")})`
+        : "截屏 (Alt+C)";
+const longClipTipText =
+    process.platform === "darwin"
+        ? `${t("广截屏")} (${formatAcceleratorDisplay(store.get("全局工具快捷键.long") || "Control+Shift+L")})`
+        : "万向滚动截图 (Alt+Shift+L)";
+const navClipBtn = button(iconBEl("screen", clipTipText)).on("click", () => {
     console.log("[REAL_BUTTON_CLICK]", new Date().toISOString());
     console.log(
         "[BUTTON_TO_IPC] Sending trigger_screenshot",
@@ -155,16 +164,22 @@ const navClipBtn = button(iconBEl("screen", "截屏 (Alt+C)")).on("click", () =>
     );
     renderSend("trigger_screenshot", []);
 });
-const navLongClipBtn = button(
-    iconBEl("long_clip", "万向滚动截图 (Alt+Shift+L)"),
-).on("click", () => {
-    renderSend("trigger_long_screenshot", []);
-});
+const navLongClipBtn = button(iconBEl("long_clip", longClipTipText)).on(
+    "click",
+    () => {
+        renderSend("trigger_long_screenshot", []);
+    },
+);
 
-hotkeys("alt+shift+l", (e) => {
-    e.preventDefault();
-    renderSend("trigger_long_screenshot", []);
-});
+hotkeys(
+    process.platform === "darwin"
+        ? "control+shift+l, alt+shift+l"
+        : "alt+shift+l",
+    (e) => {
+        e.preventDefault();
+        renderSend("trigger_long_screenshot", []);
+    },
+);
 
 const navTopSwitch = buttonSwitch(iconBEl("toptop", "窗口置顶"), (s) => {
     renderSend("windowTop", [s]);
@@ -1243,6 +1258,23 @@ hotkeys("ctrl+a", () => {
     editor.selectAll();
 });
 
+if (process.platform === "darwin") {
+    hotkeys("command+f", (e) => {
+        e.preventDefault();
+        edit("show_find");
+    });
+    hotkeys("command+y", (e) => {
+        e.preventDefault();
+        edit("show_history");
+    });
+    hotkeys("command+a", (e) => {
+        if ((e.target as HTMLElement)?.tagName !== "INPUT") {
+            e.preventDefault();
+            editor.selectAll();
+        }
+    });
+}
+
 for (const [i] of typedEntries(hotkeyMap)) {
     const keys = store.get("主页面快捷键");
     if (keys[i]) {
@@ -1886,6 +1918,11 @@ renderOn("editorInit", ([name, list]) => {
 
 function editOnOther(editingOnOther: boolean) {
     if (editingOnOther) {
+        if (process.platform === "darwin") {
+            try {
+                fs.mkdirSync(path.dirname(tmpTextPath), { recursive: true });
+            } catch {}
+        }
         const data = Buffer.from(editor.get());
         fs.writeFile(tmpTextPath, data, () => {
             shell.openPath(tmpTextPath);
@@ -2006,6 +2043,11 @@ async function edit(arg: EditToolsType) {
 hotkeys("ctrl+0", () => {
     setFontSize(默认字体大小);
 });
+if (process.platform === "darwin") {
+    hotkeys("command+0", () => {
+        setFontSize(默认字体大小);
+    });
+}
 
 setTitle(t("主页面"));
 

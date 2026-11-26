@@ -3265,6 +3265,10 @@ function hotkey() {
         })
         .on("blur", () => {
             isFocus = false;
+            if (isMac) {
+                typing = 0;
+                keyList.clear();
+            }
             cvalue((mainKey ?? "").split("+"));
         })
         .on("keydown", (e) => {
@@ -3273,7 +3277,9 @@ function hotkey() {
             if (typing === 0) {
                 i.clear();
                 keyList.clear();
-                ev();
+                if (!isMac) {
+                    ev();
+                }
             }
             typing++;
 
@@ -3282,6 +3288,7 @@ function hotkey() {
             cvalue(Array.from(keyList));
         })
         .on("keyup", (e) => {
+            if (isMac && !isFocus) return;
             e.preventDefault();
             const key = jsKey2ele(macKeyFomat(e.key));
             if (!keyList.has(key)) {
@@ -3289,7 +3296,10 @@ function hotkey() {
                 keyList.add(key);
                 cvalue(Array.from(keyList));
             } else {
-                typing--;
+                typing = Math.max(0, typing - 1);
+            }
+            if (isMac && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+                typing = 0;
             }
             if (typing === 0) {
                 ev();

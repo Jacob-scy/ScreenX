@@ -578,7 +578,22 @@ function openApp() {
     });
 }
 
+let longCapturing = false;
+
 async function long_s() {
+    if (process.platform === "darwin") {
+        if (longCapturing) return;
+        longCapturing = true;
+        try {
+            const imgData = (await getNowScreen().capture()).toImageData();
+            if (imgData && imgData.width > 0 && imgData.height > 0) {
+                await addLong(imgData);
+            }
+        } finally {
+            longCapturing = false;
+        }
+        return;
+    }
     addLong((await getNowScreen().capture()).toImageData() ?? undefined);
 }
 
@@ -586,6 +601,40 @@ async function startLong() {
     initLong(finalRect);
     await long_s();
     renderSend("windowIgnoreMouse", [true]);
+    if (process.platform === "darwin") {
+        const autoMode = store.get("广截屏.模式") === "自动";
+        const trusted =
+            autoMode && renderSendSync("isMacAccessibilityTrusted", []);
+        if (autoMode && trusted) {
+            try {
+                uIOhook = require("uiohook-napi").uIOhook;
+                if (uIOhook) {
+                    uIOhook.removeAllListeners();
+                    uIOhook.start();
+                    uIOhook.on("keyup", () => {
+                        long_s();
+                    });
+                    uIOhook.on("wheel", () => {
+                        const n = Date.now();
+                        if (n - lastLong > 350) {
+                            lastLong = n;
+                            long_s();
+                        }
+                    });
+                }
+            } catch (err) {
+                console.warn("[MAC_LONG_SHOT] uIOhook unavailable:", err);
+            }
+        }
+        // 同时启用平滑动量滚动采样，确保未授辅助功能权限或触控板惯性滚动时也能可靠拼接
+        const intervalMs = autoMode
+            ? 550
+            : Math.max(200, store.get("广截屏.t") || 800);
+        longClipTime = setInterval(() => {
+            long_s();
+        }, intervalMs);
+        return;
+    }
     if (store.get("广截屏.模式") === "自动") {
         uIOhook = require("uiohook-napi").uIOhook;
         if (uIOhook) {
@@ -612,13 +661,16 @@ function initLong(rect: number[]) {
     longRunning = true;
     longInited = true;
 
-    longMouse = setInterval(() => {
-        const { x, y } = renderSendSync("getMousePos", []).po;
-        const el = document.elementsFromPoint(x, y);
-        if (longRunning)
-            renderSend("windowIgnoreMouse", [!el.includes(finishLongB)]);
-        else renderSend("windowIgnoreMouse", [false]);
-    }, 1000);
+    longMouse = setInterval(
+        () => {
+            const { x, y } = renderSendSync("getMousePos", []).po;
+            const el = document.elementsFromPoint(x, y);
+            if (longRunning)
+                renderSend("windowIgnoreMouse", [!el.includes(finishLongB)]);
+            else renderSend("windowIgnoreMouse", [false]);
+        },
+        process.platform === "darwin" ? 150 : 1000,
+    );
 
     for (const i of longHide) {
         i.style.display = "none";
@@ -666,7 +718,23 @@ function initLong(rect: number[]) {
     });
 }
 
-function stopLong() {
+async function stopLong() {
+    if (process.platform === "darwin") {
+        lr.style({ opacity: "0" });
+        clearInterval(longClipTime);
+        if (longMouse !== null) {
+            clearInterval(longMouse);
+            longMouse = null;
+        }
+        await long_s();
+        renderSend("windowIgnoreMouse", [false]);
+        await addLong(undefined);
+        for (const i of longHide) {
+            i.style.display = "";
+        }
+        renderSend("clip_show", []);
+        return;
+    }
     // 再截屏以覆盖结束按钮
     long_s();
 
@@ -1009,6 +1077,15 @@ async function save(message: string) {
             f = await getBlob(nc, "image/webp");
         }
         if (!f) {
+            if (process.platform === "darwin") {
+                renderSend("clip_show", []);
+                renderSend("noti", [
+                    {
+                        title: t("保存文件失败"),
+                        body: "PNG/JPEG encode failed",
+                    },
+                ]);
+            }
             // todo error
             return;
         }
@@ -1026,6 +1103,11 @@ async function save(message: string) {
             console.log("[SCREENSHOT_COMPLETE] Successfully saved to disk");
             renderSend("ok_save", [message]);
             toolsX.close.f();
+        } else if (process.platform === "darwin") {
+            renderSend("clip_show", []);
+            renderSend("noti", [
+                { title: t("保存文件失败"), body: err.message },
+            ]);
         } else {
             // todo error
         }
@@ -4408,6 +4490,14 @@ hotkeys("ctrl+z", () => {
 hotkeys("ctrl+y", () => {
     undo(false);
 });
+if (process.platform === "darwin") {
+    hotkeys("command+z", () => {
+        undo(true);
+    });
+    hotkeys("command+shift+z, command+y", () => {
+        undo(false);
+    });
+}
 
 drawSide操作.撤回.on("click", () => {
     undo(true);
@@ -4514,6 +4604,9 @@ drawSidePosition.back.on("click", () => {
 
 // 删除快捷键
 hotkeys("delete", fabricDelete);
+if (process.platform === "darwin") {
+    hotkeys("backspace", fabricDelete);
+}
 
 fabricCanvas.on("mouse:down", (options) => {
     // 非常规状态下点击
@@ -4752,5 +4845,10 @@ hotkeys("esc", "drawing", () => {
 hotkeys("Ctrl+v", () => {
     fabricCopy();
 });
+if (process.platform === "darwin") {
+    hotkeys("Command+v", () => {
+        fabricCopy();
+    });
+}
 
 setEditType("select", editType.select);
