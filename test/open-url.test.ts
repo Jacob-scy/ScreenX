@@ -5,7 +5,11 @@ vi.mock("electron", () => ({
 }));
 
 import { shell } from "electron";
-import { isSafeExternalUrl, safeOpenExternal } from "../src/main/open-url";
+import {
+    isSafeExternalUrl,
+    isSafeWebNavigationUrl,
+    safeOpenExternal,
+} from "../src/main/open-url";
 
 const openExternalMock = vi.mocked(shell.openExternal);
 
@@ -116,5 +120,29 @@ describe("safeOpenExternal", () => {
     it("畸形 URL 返回 false 且不调用 shell.openExternal", () => {
         expect(safeOpenExternal("not a url")).toBe(false);
         expect(openExternalMock).not.toHaveBeenCalled();
+    });
+});
+
+describe("isSafeWebNavigationUrl - 内置搜索视图导航与重定向协议守卫", () => {
+    it("仅放行 http: 与 https:", () => {
+        expect(
+            isSafeWebNavigationUrl("https://www.bing.com/search?q=ScreenX"),
+        ).toBe(true);
+        expect(isSafeWebNavigationUrl("http://localhost:8080/search")).toBe(
+            true,
+        );
+    });
+
+    it("拦截 mailto:、file:、javascript:、data:、伪前缀 httpfoo: 与第三方自定义协议", () => {
+        expect(isSafeWebNavigationUrl("mailto:test@example.com")).toBe(false);
+        expect(isSafeWebNavigationUrl("file:///C:/Windows/win.ini")).toBe(
+            false,
+        );
+        expect(isSafeWebNavigationUrl("javascript:alert(1)")).toBe(false);
+        expect(
+            isSafeWebNavigationUrl("data:text/html,<script>1</script>"),
+        ).toBe(false);
+        expect(isSafeWebNavigationUrl("httpfoo://evil.com")).toBe(false);
+        expect(isSafeWebNavigationUrl("ms-msdt:/id PCWDiagnostic")).toBe(false);
     });
 });

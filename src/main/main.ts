@@ -70,7 +70,11 @@ import {
     createDingClickThroughController,
     createDingPollingLoop,
 } from "./ding-loop";
-import { isSafeExternalUrl, safeOpenExternal } from "./open-url";
+import {
+    isSafeExternalUrl,
+    isSafeWebNavigationUrl,
+    safeOpenExternal,
+} from "./open-url";
 
 app.setName("ScreenX");
 
@@ -1497,18 +1501,25 @@ mainOn("reload", () => {
 mainOn("exit", () => {
     app.exit(0);
 });
+const SEARCH_VIEW_PARTITION = "persist:search";
+
 mainOn("clearStorage", () => {
-    const ses = session.defaultSession;
-    ses.clearStorageData();
+    session.defaultSession.clearStorageData();
+    session.fromPartition(SEARCH_VIEW_PARTITION).clearStorageData();
 });
 mainOn("clearCache", () => {
-    const ses = session.defaultSession;
-    Promise.all([
-        ses.clearAuthCache(),
-        ses.clearCache(),
-        ses.clearCodeCaches({}),
-        ses.clearHostResolverCache(),
-    ]);
+    const sessions = [
+        session.defaultSession,
+        session.fromPartition(SEARCH_VIEW_PARTITION),
+    ];
+    Promise.all(
+        sessions.flatMap((ses) => [
+            ses.clearAuthCache(),
+            ses.clearCache(),
+            ses.clearCodeCaches({}),
+            ses.clearHostResolverCache(),
+        ]),
+    );
 });
 mainOn("move_user_data", ([target]) => {
     if (!target) return;
@@ -1997,12 +2008,44 @@ mainOn("open_this_browser", ([window_name, url]) => {
     createBrowser(window_name, url);
 });
 
+function loadBrowserErrorPage(
+    wc: Electron.WebContents,
+    type:
+        | "did-fail-load"
+        | "render-process-gone"
+        | "unresponsive"
+        | "certificate-error",
+    extra?: { err_code?: string; err_des?: string },
+) {
+    const titleMap = {
+        "did-fail-load": t("加载失败"),
+        "render-process-gone": t("进程崩溃"),
+        unresponsive: t("页面未响应"),
+        "certificate-error": t("证书错误"),
+    } as const;
+    rendererPath2(wc, "browser_bg.html", {
+        query: {
+            type,
+            title: titleMap[type],
+            offline_title: t("无网络连接"),
+            code_label: t("错误代码："),
+            des_label: t("错误描述："),
+            ...(extra?.err_code ? { err_code: extra.err_code } : {}),
+            ...(extra?.err_des ? { err_des: extra.err_des } : {}),
+        },
+    });
+}
+
 /** 创建浏览器页面 */
 async function createBrowser(windowName: number, url: string) {
-    // translate 分支加载本地 translate.html（file://），其余 URL 必须通过
-    // 外部 URL 协议白名单（http/https/mailto），阻断 file://、javascript: 等
-    // 被加载进内置浏览器视图的攻击面
-    if (!url.startsWith("translate") && !isSafeExternalUrl(url)) {
+    const isTranslate = url.startsWith("translate");
+    // translate 分支加载本地 translate.html，外部搜索视图仅放行 http/https
+    // （若传入 mailto: 则交由系统外部处理，其余危险协议一律阻断）
+    if (!isTranslate && !isSafeWebNavigationUrl(url)) {
+        if (isSafeExternalUrl(url)) {
+            safeOpenExternal(url);
+            return null;
+        }
         console.warn(`[open_this_browser] 已拦截不安全的 URL: ${url}`);
         return null;
     }
@@ -2017,14 +2060,19 @@ async function createBrowser(windowName: number, url: string) {
     if (mainWindow.isDestroyed()) return null;
     minViews(mainWindow);
     const view = Date.now();
-    let webPreferences: Electron.WebPreferences = {};
-    if (url.startsWith("translate")) {
-        webPreferences = {
-            nodeIntegration: true,
-            contextIsolation: false,
-            webSecurity: false,
-        };
-    }
+    const webPreferences: Electron.WebPreferences = isTranslate
+        ? {
+              nodeIntegration: true,
+              contextIsolation: false,
+              webSecurity: false,
+          }
+        : {
+              nodeIntegration: false,
+              contextIsolation: true,
+              sandbox: true,
+              webSecurity: true,
+              partition: SEARCH_VIEW_PARTITION,
+          };
     const searchView = new WebContentsView({
         webPreferences,
     });
@@ -2032,16 +2080,34 @@ async function createBrowser(windowName: number, url: string) {
     await searchView.webContents.session.setProxy(store.get("代理"));
     mainWindow.contentView.addChildView(searchView);
 
-    if (url.startsWith("translate")) {
+    if (!isTranslate) {
+        searchView.webContents.on("will-navigate", (event, targetUrl) => {
+            if (!isSafeWebNavigationUrl(targetUrl)) {
+                event.preventDefault();
+                console.warn(
+                    `[searchView] 已拦截不安全的页内导航: ${targetUrl}`,
+                );
+            }
+        });
+        searchView.webContents.on("will-redirect", (event, targetUrl) => {
+            if (!isSafeWebNavigationUrl(targetUrl)) {
+                event.preventDefault();
+                console.warn(`[searchView] 已拦截不安全的重定向: ${targetUrl}`);
+            }
+        });
+    }
+
+    if (isTranslate) {
         rendererPath2(searchView.webContents, "translate.html", {
             query: { text: url.replace("translate/?text=", "") },
         });
     } else searchView.webContents.loadURL(url);
     const bSize = mainWindowL[windowName].browser;
     setViewSize(searchView, mainWindow, bSize);
-    searchView.webContents.setWindowOpenHandler(({ url }) => {
-        if (url.startsWith("http") || url.startsWith("https"))
-            createBrowser(windowName, url);
+    searchView.webContents.setWindowOpenHandler(({ url: popupUrl }) => {
+        if (isSafeWebNavigationUrl(popupUrl)) {
+            createBrowser(windowName, popupUrl);
+        }
         return { action: "deny" };
     });
     if (dev) searchView.webContents.openDevTools();
@@ -2074,34 +2140,25 @@ async function createBrowser(windowName: number, url: string) {
             mainSend(mainWindow.webContents, "browserLoad", [view, false]);
     });
     searchView.webContents.on("did-fail-load", (_event, err_code, err_des) => {
-        rendererPath2(searchView.webContents, "browser_bg.html", {
-            query: {
-                type: "did-fail-load",
-                err_code: String(err_code),
-                err_des,
-            },
+        loadBrowserErrorPage(searchView.webContents, "did-fail-load", {
+            err_code: String(err_code),
+            err_des,
         });
         if (dev) searchView.webContents.openDevTools();
     });
     searchView.webContents.on("render-process-gone", () => {
-        rendererPath2(searchView.webContents, "browser_bg.html", {
-            query: { type: "render-process-gone" },
-        });
+        loadBrowserErrorPage(searchView.webContents, "render-process-gone");
         if (dev) searchView.webContents.openDevTools();
     });
     searchView.webContents.on("unresponsive", () => {
-        rendererPath2(searchView.webContents, "browser_bg.html", {
-            query: { type: "unresponsive" },
-        });
+        loadBrowserErrorPage(searchView.webContents, "unresponsive");
         if (dev) searchView.webContents.openDevTools();
     });
     searchView.webContents.on("responsive", () => {
         searchView.webContents.loadURL(url);
     });
     searchView.webContents.on("certificate-error", () => {
-        rendererPath2(searchView.webContents, "browser_bg.html", {
-            query: { type: "certificate-error" },
-        });
+        loadBrowserErrorPage(searchView.webContents, "certificate-error");
         if (dev) searchView.webContents.openDevTools();
     });
     return new Promise((resolve: (x: Electron.WebContents) => void) => {

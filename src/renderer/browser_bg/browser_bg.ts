@@ -1,5 +1,4 @@
 import { ele, initDKH, p, view } from "dkh-ui";
-import { t } from "../../../lib/translate/translate";
 
 initDKH({ pureStyle: true });
 
@@ -14,35 +13,35 @@ const pEl = view("y")
 const h1 = ele("h1")
     .addInto(pEl)
     .bindSet((v: string, el) => {
-        el.innerText = t(v);
+        el.innerText = v;
     });
 const details = view().addInto(pEl);
 
 const search = new URLSearchParams(location.search);
 
+const defaultTitles: Record<string, string> = {
+    "did-fail-load": "加载失败",
+    "render-process-gone": "进程崩溃",
+    unresponsive: "页面未响应",
+    "certificate-error": "证书错误",
+};
+
 if (navigator.onLine) {
-    switch (search.get("type")) {
-        case "did-fail-load":
-            h1.sv("加载失败");
-            details
-                .clear()
-                .add([
-                    p(`${t("错误代码：")}${search.get("err_code")}`),
-                    p(`${t("错误描述：")}${search.get("err_des")}`),
-                ]);
-            break;
-        case "render-process-gone":
-            h1.sv("进程崩溃");
-            break;
-        case "unresponsive":
-            h1.sv("页面未响应");
-            break;
-        case "certificate-error":
-            h1.sv("证书错误");
-            break;
-        default:
-            break;
+    const type = search.get("type") ?? "";
+    const title = search.get("title") || defaultTitles[type] || "";
+    if (title) {
+        h1.sv(title);
+    }
+    if (type === "did-fail-load") {
+        const codeLabel = search.get("code_label") || "错误代码：";
+        const desLabel = search.get("des_label") || "错误描述：";
+        details
+            .clear()
+            .add([
+                p(`${codeLabel}${search.get("err_code") ?? ""}`),
+                p(`${desLabel}${search.get("err_des") ?? ""}`),
+            ]);
     }
 } else {
-    h1.sv("无网络连接");
+    h1.sv(search.get("offline_title") || "无网络连接");
 }
