@@ -2,23 +2,28 @@ const fs = require("node:fs") as typeof import("fs");
 
 import { xget, xset } from "./parse";
 
-import type { GetValue, SettingPath } from "./renderStore";
 import type { setting } from "../../src/ShareTypes";
 import { safeJSONParse } from "../utils";
+import type { GetValue, SettingPath } from "./renderStore";
 
 type data = {
     [key: string]: unknown;
 };
 
+function isUnsafeMergeKey(key: string): boolean {
+    return key === "__proto__" || key === "prototype" || key === "constructor";
+}
+
 function deepMerge(target: data, source: data): data {
-    const result = { ...target };
+    const result: data = {};
+    for (const key of Object.keys(target)) {
+        if (isUnsafeMergeKey(key)) {
+            continue;
+        }
+        result[key] = target[key];
+    }
     for (const key in source) {
-        if (
-            !Object.hasOwn(source, key) ||
-            key === "__proto__" ||
-            key === "prototype" ||
-            key === "constructor"
-        ) {
+        if (!Object.hasOwn(source, key) || isUnsafeMergeKey(key)) {
             continue;
         }
         if (
@@ -26,7 +31,7 @@ function deepMerge(target: data, source: data): data {
             target[key]?.constructor === Object
         ) {
             result[key] = deepMerge(target[key] as data, source[key] as data);
-        } else if (target[key] === undefined) {
+        } else if (!Object.hasOwn(result, key) || result[key] === undefined) {
             result[key] = source[key];
         }
     }

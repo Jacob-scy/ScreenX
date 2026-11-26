@@ -85,12 +85,14 @@ type Message = {
     save_file_path: (type: string) => string;
     ok_save: (m: string) => void;
     clip_stop_long: () => void;
+    clip_switch_screen: (displayId: number) => void;
     clip_init: (
         displays: Electron.Display[],
         imgBuffer: Buffer | undefined,
         mainid: number,
         act: 功能 | undefined,
         reqId?: string,
+        macDisplayBuffers?: Record<number, Uint8Array>,
     ) => void;
     open_this_browser: (window_name: number, url: string) => void;
     edit_pic: (img: Buffer<ArrayBufferLike>) => void;

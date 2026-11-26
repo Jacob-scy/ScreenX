@@ -808,5 +808,9 @@
     "a0330a": "Insufficient memory for screen recording",
     "f3e1fa": "Screen recording will automatically end",
     "bce109": "Trim head",
-    "ed1115": "Pipes, redirections, and batch files are not supported; please specify an executable file and arguments directly"
+    "ed1115": "Pipes, redirections, and batch files are not supported; please specify an executable file and arguments directly",
+    "a07e20": "Open System Settings",
+    "b802b1": "Screen Recording Permission Required",
+    "c912dc": "Screen Recording permission is required to capture the screen",
+    "f1e3a4": "Please enable ScreenX under System Settings → Privacy & Security → Screen & System Audio Recording, then retry taking a screenshot."
 }

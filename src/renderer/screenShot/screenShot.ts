@@ -609,6 +609,46 @@ async function dispaly2screen(
                 }),
             });
         }
+    } else if (process.platform === "darwin" && (displays?.length ?? 0) > 0) {
+        const usedScreenIds = new Set<number>();
+        for (const display of displays!) {
+            let matchedScreen = screens.find(
+                (s) => s.id() === display.id && !usedScreenIds.has(s.id()),
+            );
+            if (!matchedScreen) {
+                let minDistance = Number.POSITIVE_INFINITY;
+                for (const s of screens) {
+                    if (usedScreenIds.has(s.id())) continue;
+                    const screenBounds = {
+                        x: s.x(),
+                        y: s.y(),
+                        width: s.width(),
+                        height: s.height(),
+                    };
+                    const distance = getCenterDistance(
+                        display.bounds,
+                        screenBounds,
+                    );
+                    if (distance < minDistance) {
+                        minDistance = distance;
+                        matchedScreen = s;
+                    }
+                }
+            }
+            if (matchedScreen) {
+                usedScreenIds.add(matchedScreen.id());
+            }
+            allScreens.push({
+                bounds: display.bounds,
+                size: {
+                    width: display.bounds.width,
+                    height: display.bounds.height,
+                },
+                scaleFactor: display.scaleFactor,
+                id: display.id,
+                capture: () => safeCaptureFromMonitor(matchedScreen, display),
+            });
+        }
     } else if (
         (displays?.length ?? 0) > 0 &&
         displays?.length === screens.length
@@ -757,6 +797,19 @@ function toCanvas2(img: Buffer, w: number, h: number) {
     const x = new Uint8ClampedArray(img);
     const d = new ImageData(x, w, h);
     return d;
+}
+
+export function pngBufferToImageData(img: Uint8Array): ImageData | null {
+    const buf = Buffer.isBuffer(img) ? img : Buffer.from(img);
+    const image = nativeImage.createFromBuffer(buf);
+    if (!image || image.isEmpty()) {
+        return null;
+    }
+    const { data } = nImage2Imagedata(image);
+    if (!data || data.width === 0 || data.height === 0) {
+        return null;
+    }
+    return data as ImageData;
 }
 
 export default init;

@@ -21,6 +21,7 @@ import {
     screen,
     session,
     shell,
+    systemPreferences,
 } from "electron";
 
 import minimist from "minimist";
@@ -70,6 +71,10 @@ import {
     createDingClickThroughController,
     createDingPollingLoop,
 } from "./ding-loop";
+import {
+    type MacMediaAccessStatus,
+    checkAndGuideMacScreenCapturePermission,
+} from "./macos-permissions";
 import {
     isSafeExternalUrl,
     isSafeWebNavigationUrl,
@@ -417,6 +422,12 @@ async function argRun(c: string[], first?: boolean) {
     async function getImg() {
         let img: NativeImage | undefined = undefined;
         if (!path) {
+            if (
+                process.platform === "darwin" &&
+                !(await ensureMacScreenCapturePermission())
+            ) {
+                return undefined;
+            }
             const screenShots = initScreenShots(...screenShotArgs);
             await sleep(argv.delay || 0);
             img = (
@@ -1106,6 +1117,11 @@ function createClipWindow() {
         },
     });
 
+    if (isMac) {
+        _clipWindow.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+        });
+    }
     _clipWindow.setAlwaysOnTop(true, "screen-saver");
 
     rendererPath(_clipWindow, "capture.html");
@@ -1152,6 +1168,16 @@ mainOn("clip_show", () => {
         "[MAIN] Received clip_show message from renderer, executing fullScreen()",
     );
     fullScreen();
+});
+mainOn("clip_switch_screen", async ([displayId]) => {
+    if (process.platform !== "darwin") return;
+    const targetDisplay = screen
+        .getAllDisplays()
+        .find((d) => d.id === displayId);
+    if (!targetDisplay) return;
+    const win = await getClipWin();
+    win.setBounds(targetDisplay.bounds);
+    win.setAlwaysOnTop(true, "screen-saver");
 });
 mainOn("clip_close", () => {
     exitFullScreen();
@@ -1291,6 +1317,86 @@ async function captureDesktopPhysicalBuffer(): Promise<Buffer | null> {
     return null;
 }
 
+async function ensureMacScreenCapturePermission(
+    forcePrompt = false,
+): Promise<boolean> {
+    if (process.platform !== "darwin") return true;
+    return checkAndGuideMacScreenCapturePermission({
+        platform: process.platform,
+        forcePrompt,
+        getScreenAccessStatus: () =>
+            systemPreferences.getMediaAccessStatus(
+                "screen",
+            ) as MacMediaAccessStatus,
+        probeScreenCaptureRegistration: async () => {
+            await Promise.race([
+                desktopCapturer.getSources({
+                    types: ["screen"],
+                    thumbnailSize: { width: 1, height: 1 },
+                }),
+                sleep(1200),
+            ]);
+        },
+        showGuideDialog: async () => {
+            const res = await dialog.showMessageBox({
+                type: "warning",
+                title: t("需要屏幕录制权限"),
+                message: t("需要屏幕录制权限才能截取屏幕画面"),
+                detail: t(
+                    "请在“系统设置 → 隐私与安全性 → 录屏与系统录音”中勾选 ScreenX，授权后重新触发截图。",
+                ),
+                buttons: [t("打开系统设置"), t("取消")],
+                defaultId: 0,
+                cancelId: 1,
+            });
+            return res.response === 0;
+        },
+        openSystemSettings: (targetUrl) => shell.openExternal(targetUrl),
+    });
+}
+
+async function captureMacDisplaysPhysicalBuffers(): Promise<Record<
+    number,
+    Uint8Array
+> | null> {
+    if (process.platform !== "darwin") return null;
+    const allowed = await ensureMacScreenCapturePermission();
+    if (!allowed) {
+        console.warn(
+            "[MAC_CAPTURE_ABORT] Screen capture permission not granted",
+        );
+        return null;
+    }
+
+    const displays = screen.getAllDisplays();
+    const screenShots = initScreenShots(...screenShotArgs);
+    const shotData = await screenShots(displays);
+    const buffers: Record<number, Uint8Array> = {};
+
+    for (const s of shotData.screen) {
+        try {
+            const captured = await s.capture();
+            const nImg = captured.toNativeImage();
+            if (nImg && !nImg.isEmpty()) {
+                const sz = nImg.getSize();
+                if (sz.width > 0 && sz.height > 0) {
+                    buffers[s.id] = nImg.toPNG();
+                }
+            }
+        } catch (err) {
+            console.error(`[MAC_CAPTURE_DISPLAY_ERROR] id=${s.id}`, err);
+        }
+    }
+
+    if (Object.keys(buffers).length === 0) {
+        console.error("[MAC_CAPTURE_ERROR] All displays returned empty image");
+        await ensureMacScreenCapturePermission(true);
+        return null;
+    }
+
+    return buffers;
+}
+
 /**
  * 统一截图入口 (按钮、快捷键、托盘共享同一函数)
  */
@@ -1309,6 +1415,19 @@ async function startScreenshot(imgPath?: string, source = "unknown") {
     console.log(`[NATIVE_CAPTURE_BEGIN] requestId=${requestId}`);
 
     try {
+        if (!imgPath && process.platform === "darwin") {
+            const macBuffers = await captureMacDisplaysPhysicalBuffers();
+            if (!macBuffers) {
+                console.error(`[MAC_CAPTURE_ERROR] requestId=${requestId}`);
+                return;
+            }
+            console.log(
+                `[MAC_CAPTURE_SUCCESS] requestId=${requestId} displays=${Object.keys(macBuffers).length}`,
+            );
+            await sendCaptureEvent(undefined, undefined, requestId, macBuffers);
+            return;
+        }
+
         const data = imgPath
             ? await new Promise<Buffer | undefined>((resolve) => {
                   readFile(imgPath, (err, buffer) => {
@@ -1345,6 +1464,15 @@ async function startLongScreenshot(source = "unknown") {
         `[SCREENSHOT_REQUEST] requestId=${requestId} source=${source} type=long`,
     );
     console.log(`[SCREENSHOT_CAPTURE_START] requestId=${requestId}`);
+    if (process.platform === "darwin") {
+        const macBuffers = await captureMacDisplaysPhysicalBuffers();
+        if (!macBuffers) {
+            console.error(`[MAC_CAPTURE_ERROR] requestId=${requestId}`);
+            return;
+        }
+        await sendCaptureEvent(undefined, "long", requestId, macBuffers);
+        return;
+    }
     const realBuf = await captureDesktopPhysicalBuffer();
     if (!realBuf) {
         console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
@@ -1381,6 +1509,14 @@ async function fullScreen(requestId?: string) {
     );
     win.setAlwaysOnTop(true, "screen-saver");
     win.show();
+    if (isMac) {
+        win.setBounds({
+            x: nearestScreen.bounds.x,
+            y: nearestScreen.bounds.y,
+            width: nearestScreen.bounds.width,
+            height: nearestScreen.bounds.height,
+        });
+    }
     win.focus();
     console.log(
         `[CLIP_WINDOW_SHOW] requestId=${requestId || "unknown"} bounds=[${win.getBounds().x},${win.getBounds().y},${win.getBounds().width},${win.getBounds().height}], isVisible=${win.isVisible()}, isAlwaysOnTop=${win.isAlwaysOnTop()}`,
@@ -1392,7 +1528,15 @@ async function sendCaptureEvent(
     data?: Buffer,
     type?: 功能,
     requestId = "req-default",
+    macDisplayBuffers?: Record<number, Uint8Array>,
 ) {
+    let resolvedMacBuffers = macDisplayBuffers;
+    if (process.platform === "darwin" && !data && !resolvedMacBuffers) {
+        const captured = await captureMacDisplaysPhysicalBuffers();
+        if (!captured) return;
+        resolvedMacBuffers = captured;
+    }
+
     console.log(`[CLIP_WINDOW_CREATE] requestId=${requestId}`);
 
     // The overlay must be visible before its renderer receives the image. Its
@@ -1412,6 +1556,7 @@ async function sendCaptureEvent(
         screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
         type,
         requestId,
+        resolvedMacBuffers,
     ]);
 }
 
@@ -1438,9 +1583,19 @@ function hideClip() {
 
 /** 快速截屏 */
 async function quickClip() {
+    if (
+        process.platform === "darwin" &&
+        !(await ensureMacScreenCapturePermission())
+    ) {
+        return;
+    }
     const screenShots = initScreenShots(...screenShotArgs);
     for (const c of (await screenShots()).screen) {
         const image: NativeImage = (await c.capture()).toNativeImage();
+        if (process.platform === "darwin" && image.isEmpty()) {
+            await ensureMacScreenCapturePermission(true);
+            return;
+        }
         if (store.get("快速截屏.模式") === "clip") {
             clipboard.writeImage(image);
         } else if (
@@ -1467,9 +1622,18 @@ function checkFile(name: string, baseName = name, n = 1) {
 }
 
 /** 连拍 */
-function lianPai(d = store.get("连拍.间隔"), maxN = store.get("连拍.数")) {
+async function lianPai(
+    d = store.get("连拍.间隔"),
+    maxN = store.get("连拍.数"),
+) {
     const basePath = store.get("快速截屏.路径");
     if (!basePath) return;
+    if (
+        process.platform === "darwin" &&
+        !(await ensureMacScreenCapturePermission())
+    ) {
+        return;
+    }
     const screenShots = initScreenShots(...screenShotArgs);
     const dirPath = checkFile(join(basePath, getFileName()));
     mkdirSync(dirPath, { recursive: true });

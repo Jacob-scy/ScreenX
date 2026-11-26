@@ -11,6 +11,15 @@ export default defineConfig(({ mode }) => ({
         },
     },
     renderer: {
+        optimizeDeps: {
+            exclude: [
+                "node-screenshots",
+                "onnxruntime-node",
+                "uiohook-napi",
+                "esearch-ocr",
+                "esearch-seg",
+            ],
+        },
         build: {
             rollupOptions: {
                 input: {

@@ -34,7 +34,9 @@ import {
 } from "fabric";
 import { findOffset } from "picture_match";
 
-import initScreenShots from "../screenShot/screenShot";
+import initScreenShots, {
+    pngBufferToImageData,
+} from "../screenShot/screenShot";
 const screenShots = initScreenShots(
     { c: store.get("额外截屏器.命令"), path: store.get("额外截屏器.位置") },
     undefined,
@@ -329,6 +331,13 @@ async function setScreen(i: (typeof allScreens)[0]) {
 
     // Fallback: 如果抓取失败或为空，构建一个保底尺寸的半透明画布，保证覆盖层绝对可交互
     if (!_img || _img.width === 0 || _img.height === 0) {
+        if (process.platform === "darwin") {
+            console.error(
+                "[MAC_SCREENSHOT_ABORT] Refusing to display blank screenshot canvas on macOS",
+            );
+            renderSend("clip_close", []);
+            return;
+        }
         console.warn(
             "[SCREENSHOT_CAPTURE_FALLBACK] Creating fallback transparent canvas for overlay interaction",
         );
@@ -3706,99 +3715,148 @@ let willFilter: EditType["filter"] | "" = "";
 
 document.body.style.opacity = "0";
 
-renderOn("clip_init", async ([_displays, imgBuffer, mainid, act, reqId]) => {
-    const requestId = reqId || "unknown";
-    console.log(
-        `[SCREENSHOT_IMAGE_INJECT] requestId=${requestId} bufferLength=${imgBuffer?.length || 0}`,
-    );
-    const wx = await screenShots(_displays, imgBuffer); // 只是截屏 也可能是小图片
-    allScreens = wx.screen;
-    const mainId = mainid;
-    const i = getNowScreen(mainId);
-    windows = wx.window.map((w) => {
-        w.rect.x -= i.bounds?.x ?? 0;
-        w.rect.y -= i.bounds?.y ?? 0;
-        return w;
-    });
-    await setScreen(i);
-    const nowScreen = _displays.find((i) => i.id === mainId) || _displays[0]; // 非截屏，是屏幕
-    const xy = { x: 0, y: 0 };
-    if (wx.type === "normal") {
-        zoomW = i.size.width;
-        ratio = i.scaleFactor || 1;
-    } else if (wx.type === "command") {
-        const x = store.get("自定义屏幕属性");
-        const s = x.find((i) => i.id === mainId);
-        zoomW = i.size.width;
-        if (s) ratio = s.scaleFactor;
-        else ratio = nowScreen.scaleFactor;
-    } else if (wx.type === "img") {
-        zoomW = i.size.width;
-        ratio = i.scaleFactor || window.devicePixelRatio || 1;
-    }
-    setEditorP(1 / ratio, 0, 0);
-
-    document.body.style.opacity = "1";
-    console.log(
-        `[SCREENSHOT_WINDOW_READY] requestId=${requestId} canvas=${mainCanvas.width}x${mainCanvas.height} ratio=${ratio} zoom=${editorP.zoom}`,
-    );
-    console.log(`[CLIP_RENDERER_READY] requestId=${requestId}`);
-
-    renderSend("clip_show", []);
-    const screensEl = toolsX.screens.el;
-    if (allScreens.length > 1) {
-        let minX = 0;
-        let maxX = 0;
-        let minY = 0;
-        let maxY = 0;
-        for (const i of allScreens) {
-            const right = i.bounds.x + i.bounds.width;
-            const bottom = i.bounds.y + i.bounds.height;
-            maxX = Math.max(maxX, right);
-            maxY = Math.max(maxY, bottom);
-            minX = Math.min(minX, i.bounds.x);
-            minY = Math.min(minY, i.bounds.y);
-        }
-        const tWidth = maxX - minX;
-        const tHeight = maxY - minY;
-        const el = view();
-        for (const i of allScreens) {
-            const x = (i.bounds.x - minX) / tWidth;
-            const y = (i.bounds.y - minY) / tHeight;
-            const width = i.bounds.width / tWidth;
-            const height = i.bounds.height / tHeight;
-            const div = view().style({
-                width: `${width * 100}%`,
-                height: `${height * 100}%`,
-                left: `${x * 100}%`,
-                top: `${y * 100}%`,
-            });
-            if (i.id === nowScreenId) {
-                div.el.classList.add("now_screen");
+renderOn(
+    "clip_init",
+    async ([_displays, imgBuffer, mainid, act, reqId, macDisplayBuffers]) => {
+        const requestId = reqId || "unknown";
+        console.log(
+            `[SCREENSHOT_IMAGE_INJECT] requestId=${requestId} bufferLength=${imgBuffer?.length || 0}`,
+        );
+        const wx = await screenShots(_displays, imgBuffer); // 只是截屏 也可能是小图片
+        allScreens = wx.screen;
+        const mainId = mainid;
+        const i = getNowScreen(mainId);
+        if (process.platform === "darwin") {
+            screenShotCache.clear();
+            if (macDisplayBuffers) {
+                for (const [idStr, rawBuf] of Object.entries(
+                    macDisplayBuffers,
+                )) {
+                    const parsed = pngBufferToImageData(rawBuf);
+                    if (parsed) {
+                        screenShotCache.set(Number(idStr), parsed);
+                    }
+                }
             }
-            el.add(div);
-            div.on("click", () => {
-                el.query(".now_screen")?.el.classList.remove("now_screen");
-                div.class("now_screen");
-                setScreen(i);
-            });
         }
-        screensEl.clear().add(el);
-    } else {
-        screensEl.el.style.display = "none";
-    }
+        const rawWindows = wx.window.map((w) => ({
+            rect: { ...w.rect },
+        }));
+        function applyWindowsForScreen(screenItem: (typeof allScreens)[0]) {
+            if (process.platform === "darwin" && wx.type === "normal") {
+                const sf = screenItem.scaleFactor || 1;
+                windows = rawWindows.map((w) => ({
+                    rect: {
+                        x: (w.rect.x - (screenItem.bounds?.x ?? 0)) * sf,
+                        y: (w.rect.y - (screenItem.bounds?.y ?? 0)) * sf,
+                        w: w.rect.w * sf,
+                        h: w.rect.h * sf,
+                    },
+                }));
+            } else {
+                windows = rawWindows.map((w) => ({
+                    rect: {
+                        x: w.rect.x - (screenItem.bounds?.x ?? 0),
+                        y: w.rect.y - (screenItem.bounds?.y ?? 0),
+                        w: w.rect.w,
+                        h: w.rect.h,
+                    },
+                }));
+            }
+        }
+        applyWindowsForScreen(i);
+        await setScreen(i);
+        const nowScreen =
+            _displays.find((i) => i.id === mainId) || _displays[0]; // 非截屏，是屏幕
+        const xy = { x: 0, y: 0 };
+        if (wx.type === "normal") {
+            zoomW = i.size.width;
+            ratio = i.scaleFactor || 1;
+        } else if (wx.type === "command") {
+            const x = store.get("自定义屏幕属性");
+            const s = x.find((i) => i.id === mainId);
+            zoomW = i.size.width;
+            if (s) ratio = s.scaleFactor;
+            else ratio = nowScreen.scaleFactor;
+        } else if (wx.type === "img") {
+            zoomW = i.size.width;
+            ratio = i.scaleFactor || window.devicePixelRatio || 1;
+        }
+        setEditorP(1 / ratio, 0, 0);
 
-    setDefaultAction(act);
+        document.body.style.opacity = "1";
+        console.log(
+            `[SCREENSHOT_WINDOW_READY] requestId=${requestId} canvas=${mainCanvas.width}x${mainCanvas.height} ratio=${ratio} zoom=${editorP.zoom}`,
+        );
+        console.log(`[CLIP_RENDERER_READY] requestId=${requestId}`);
 
-    getWin();
+        renderSend("clip_show", []);
+        const screensEl = toolsX.screens.el;
+        if (allScreens.length > 1) {
+            let minX = 0;
+            let maxX = 0;
+            let minY = 0;
+            let maxY = 0;
+            for (const i of allScreens) {
+                const right = i.bounds.x + i.bounds.width;
+                const bottom = i.bounds.y + i.bounds.height;
+                maxX = Math.max(maxX, right);
+                maxY = Math.max(maxY, bottom);
+                minX = Math.min(minX, i.bounds.x);
+                minY = Math.min(minY, i.bounds.y);
+            }
+            const tWidth = maxX - minX;
+            const tHeight = maxY - minY;
+            const el = view();
+            for (const i of allScreens) {
+                const x = (i.bounds.x - minX) / tWidth;
+                const y = (i.bounds.y - minY) / tHeight;
+                const width = i.bounds.width / tWidth;
+                const height = i.bounds.height / tHeight;
+                const div = view().style({
+                    width: `${width * 100}%`,
+                    height: `${height * 100}%`,
+                    left: `${x * 100}%`,
+                    top: `${y * 100}%`,
+                });
+                if (i.id === nowScreenId) {
+                    div.el.classList.add("now_screen");
+                }
+                el.add(div);
+                div.on("click", async () => {
+                    el.query(".now_screen")?.el.classList.remove("now_screen");
+                    div.class("now_screen");
+                    if (process.platform === "darwin" && wx.type === "normal") {
+                        zoomW = i.size.width;
+                        ratio = i.scaleFactor || 1;
+                        setEditorP(1 / ratio, 0, 0);
+                        renderSend("clip_switch_screen", [i.id]);
+                        applyWindowsForScreen(i);
+                        edgeRect.length = 0;
+                        await setScreen(i);
+                        getWin();
+                        return;
+                    }
+                    setScreen(i);
+                });
+            }
+            screensEl.clear().add(el);
+        } else {
+            screensEl.el.style.display = "none";
+        }
 
-    drawClipRect();
-    setTimeout(() => {
-        whBar(finalRect);
-    }, 0);
-    rightKey = false;
-    changeRightBar(false);
-});
+        setDefaultAction(act);
+
+        getWin();
+
+        drawClipRect();
+        setTimeout(() => {
+            whBar(finalRect);
+        }, 0);
+        rightKey = false;
+        changeRightBar(false);
+    },
+);
 
 renderOn("clip_stop_long", () => stopLong());
 
