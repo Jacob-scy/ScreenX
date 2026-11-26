@@ -962,6 +962,11 @@ function runSave() {
 }
 async function save(message: string) {
     if (!message) return;
+    const handleSaveError = (reason: string) => {
+        console.error("[SCREENSHOT_SAVE_ERROR]", reason);
+        renderSend("clip_show", []);
+        renderSend("noti", [{ title: t("保存文件失败"), body: reason }]);
+    };
     const iType = message.split(".")?.pop()?.toLowerCase() as
         | setting["保存"]["默认格式"]
         | undefined;
@@ -971,42 +976,49 @@ async function save(message: string) {
 
     const fs = require("node:fs");
     let dataBuffer: Buffer;
-    if (_type === "svg") dataBuffer = Buffer.from(getClipPhotoSVG());
-    else if (_type === "bmp") {
-        const nc = getClipPhoto();
-        const mainCtx = nc.getContext("2d")!;
-        const data = mainCtx.getImageData(0, 0, nc.width, nc.height);
-        const abgrArray = new Uint8Array(data.data.length);
-        for (let i = 0; i < data.data.length; i += 4) {
-            abgrArray[i] = data.data[i + 3];
-            abgrArray[i + 1] = data.data[i + 2];
-            abgrArray[i + 2] = data.data[i + 1];
-            abgrArray[i + 3] = data.data[i];
+    try {
+        if (_type === "svg") dataBuffer = Buffer.from(getClipPhotoSVG());
+        else if (_type === "bmp") {
+            const nc = getClipPhoto();
+            const mainCtx = nc.getContext("2d")!;
+            const data = mainCtx.getImageData(0, 0, nc.width, nc.height);
+            const abgrArray = new Uint8Array(data.data.length);
+            for (let i = 0; i < data.data.length; i += 4) {
+                abgrArray[i] = data.data[i + 3];
+                abgrArray[i + 1] = data.data[i + 2];
+                abgrArray[i + 2] = data.data[i + 1];
+                abgrArray[i + 3] = data.data[i];
+            }
+            const arrayBuffer = bmp.encode({
+                data: Buffer.from(abgrArray),
+                width: data.width,
+                height: data.height,
+            }).data;
+            dataBuffer = arrayBuffer;
+        } else {
+            let f: Blob | null = null;
+            const nc = getClipPhoto();
+            if (_type === "png") {
+                f = await getBlob(nc, "image/png");
+            } else if (_type === "jpg") {
+                f = await getBlob(nc, "image/jpeg");
+            } else if (_type === "webp") {
+                f = await getBlob(nc, "image/webp");
+            }
+            if (!f) {
+                handleSaveError(t("图片编码失败，请重试"));
+                return;
+            }
+            dataBuffer = Buffer.from(await f.arrayBuffer());
+            if (store.get("保存.保存并复制")) {
+                await writeImage(f); // todo tip
+            }
         }
-        const arrayBuffer = bmp.encode({
-            data: Buffer.from(abgrArray),
-            width: data.width,
-            height: data.height,
-        }).data;
-        dataBuffer = arrayBuffer;
-    } else {
-        let f: Blob | null = null;
-        const nc = getClipPhoto();
-        if (_type === "png") {
-            f = await getBlob(nc, "image/png");
-        } else if (_type === "jpg") {
-            f = await getBlob(nc, "image/jpeg");
-        } else if (_type === "webp") {
-            f = await getBlob(nc, "image/webp");
-        }
-        if (!f) {
-            // todo error
-            return;
-        }
-        dataBuffer = Buffer.from(await f.arrayBuffer());
-        if (store.get("保存.保存并复制")) {
-            await writeImage(f); // todo tip
-        }
+    } catch (err) {
+        handleSaveError(
+            err instanceof Error ? err.message : t("图片编码失败，请重试"),
+        );
+        return;
     }
 
     fs.writeFile(message, dataBuffer, (err: Error | null) => {
@@ -1018,7 +1030,7 @@ async function save(message: string) {
             renderSend("ok_save", [message]);
             toolsX.close.f();
         } else {
-            // todo error
+            handleSaveError(err.message);
         }
     });
 }
