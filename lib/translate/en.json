@@ -811,5 +811,8 @@
     "ed1115": "Pipes, redirections, and batch files are not supported; please specify an executable file and arguments directly",
     "5e4b09": "Screenshot failed",
     "4cc169": "Unable to capture screen, please try again",
-    "225f52": "Failed to encode image, please try again"
+    "225f52": "Failed to encode image, please try again",
+    "06d4c5": "Failed to register shortcut",
+    "37a280": "The following shortcuts may be occupied or invalid: $1",
+    "a3953a": "Shortcut is already in use or invalid"
 }

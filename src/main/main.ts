@@ -795,6 +795,7 @@ app.whenReady().then(() => {
         }).show();
 
     console.log(`[SHORTCUT_REGISTER_PID] ${process.pid}`);
+    const failedShortcuts: string[] = [];
     const 快捷键 = store.get("快捷键");
     console.log("【快捷键配置】:", JSON.stringify(快捷键));
     for (const [k, m] of typedEntries(快捷键)) {
@@ -823,6 +824,9 @@ app.whenReady().then(() => {
                 console.log(
                     `[SHORTCUT_REGISTER_RESULT] ${k}: ${keyStr} -> ok=${ok}`,
                 );
+                if (!ok) {
+                    failedShortcuts.push(keyStr);
+                }
                 if (keyStr.toLowerCase() === "alt+c") {
                     console.log(
                         "[SHORTCUT_IS_REGISTERED] Alt+C =",
@@ -832,8 +836,9 @@ app.whenReady().then(() => {
             }
         } catch (error) {
             console.error(`【注册快捷键异常】 ${k}:`, error);
-            m.key = "";
-            store.set("快捷键", 快捷键);
+            if (m.key) {
+                failedShortcuts.push(m.key);
+            }
         }
     }
 
@@ -847,12 +852,28 @@ app.whenReady().then(() => {
                     sendCaptureEvent(undefined, k as 功能);
                 });
                 console.log(`【注册全局工具快捷键】 ${k}: ${m} -> 结果: ${ok}`);
+                if (!ok) {
+                    failedShortcuts.push(m);
+                }
             }
         } catch (error) {
             console.error(`【注册全局工具快捷键异常】 ${k}:`, error);
-            工具快捷键[k] = "";
-            store.set("全局工具快捷键", 工具快捷键);
+            if (m) {
+                failedShortcuts.push(m);
+            }
         }
+    }
+
+    if (failedShortcuts.length > 0) {
+        const uniqueFailed = Array.from(new Set(failedShortcuts));
+        new Notification({
+            title: `${app.name} ${t("快捷键注册失败")}`,
+            body: t("以下快捷键可能被占用或无效：$1").replace(
+                "$1",
+                uniqueFailed.join(", "),
+            ),
+            icon: join(runPath, "assets/logo/64x64.png"),
+        }).show();
     }
 
     // tmp目录
@@ -1609,49 +1630,82 @@ mainOn("theme", ([arg1]) => {
     store.set("全局.深色模式", arg1);
 });
 
-mainOn("hotkey", ([type, name, key]) => {
-    if (type === "快捷键") {
+function registerHotkeyWithRollback(
+    label: string,
+    oldKey: string,
+    nextKey: string,
+    cb: () => void,
+): boolean {
+    if (oldKey) {
         try {
-            try {
-                // @ts-ignore
-                globalShortcut.unregister(store.get(`快捷键.${name}.key`));
-            } catch {}
-            let ok = false;
-            if (key) {
-                ok = globalShortcut.register(key, () => {
-                    if (name === "截屏搜索") {
-                        console.log(
-                            `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()}`,
-                        );
-                        startScreenshot(undefined, "global-shortcut");
-                    } else {
-                        快捷键函数[name]();
-                    }
-                });
-            }
-            return key ? ok : true;
-        } catch (error) {
-            return false;
-        }
-    } else {
-        try {
-            try {
-                globalShortcut.unregister(
-                    // @ts-ignore
-                    store.get(`全局工具快捷键.${name}`) as string,
-                );
-            } catch {}
-            let ok = true;
-            if (key) {
-                ok = globalShortcut.register(key, () => {
-                    sendCaptureEvent(undefined, name);
-                });
-            }
-            return ok;
-        } catch (error) {
-            return false;
+            globalShortcut.unregister(oldKey);
+        } catch (unregError) {
+            console.warn(
+                `[HOTKEY_UNREGISTER_WARN] ${label} (${oldKey}):`,
+                unregError,
+            );
         }
     }
+    if (!nextKey) {
+        return true;
+    }
+    let ok = false;
+    try {
+        ok = globalShortcut.register(nextKey, cb);
+    } catch (error) {
+        console.error(`[HOTKEY_REGISTER_ERROR] ${label} (${nextKey}):`, error);
+        ok = false;
+    }
+    if (ok) {
+        return true;
+    }
+    console.warn(`[HOTKEY_REGISTER_CONFLICT] ${label}: ${nextKey}`);
+    if (oldKey && oldKey !== nextKey) {
+        try {
+            const restored = globalShortcut.register(oldKey, cb);
+            if (!restored) {
+                console.error(`[HOTKEY_ROLLBACK_FAILED] ${label}: ${oldKey}`);
+            }
+        } catch (rollbackError) {
+            console.error(
+                `[HOTKEY_ROLLBACK_ERROR] ${label} (${oldKey}):`,
+                rollbackError,
+            );
+        }
+    }
+    return false;
+}
+
+mainOn("hotkey", ([type, name, key]) => {
+    if (type === "快捷键") {
+        // @ts-ignore
+        const oldKey = (store.get(`快捷键.${name}.key`) as string) || "";
+        return registerHotkeyWithRollback(
+            `快捷键.${name}`,
+            oldKey,
+            key,
+            () => {
+                if (name === "截屏搜索") {
+                    console.log(
+                        `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()}`,
+                    );
+                    startScreenshot(undefined, "global-shortcut");
+                } else {
+                    快捷键函数[name]();
+                }
+            },
+        );
+    }
+    // @ts-ignore
+    const oldKey = (store.get(`全局工具快捷键.${name}`) as string) || "";
+    return registerHotkeyWithRollback(
+        `全局工具快捷键.${name}`,
+        oldKey,
+        key,
+        () => {
+            sendCaptureEvent(undefined, name);
+        },
+    );
 });
 
 // 长截屏
