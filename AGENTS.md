@@ -1,7 +1,7 @@
 # ScreenX 项目指南
 
 ## 项目概述
-ScreenX 是一个专为 Windows 10/11 设计的现代化桌面截图与效率利器，提供截图、本地离线 OCR、搜索、翻译、贴图与全方向长截图等核心能力。项目基于开源上游 eSearch 修改演进，遵循 GNU General Public License v3.0 (GPL-3.0)。
+ScreenX 是一个支持 Windows 10/11 与 macOS (Apple Silicon arm64) 的现代化桌面截图与效率利器，提供截图、本地离线 OCR、搜索、翻译、贴图与全方向长截图等核心能力。项目基于开源上游 eSearch 修改演进，遵循 GNU General Public License v3.0 (GPL-3.0)。
 
 ## 技术栈
 - **框架**: Electron + electron-vite
@@ -83,3 +83,7 @@ lib/ipc.ts 添加了类型约束，需要在`Message`变量上添加名称、参
 修改、添加、删除文本都需要处理翻译
 
 `lib/translate/source.json`添加`"[原始中文]":""`，执行`node lib/translate/tool.js -u`即可为这个翻译文本创建id。具体翻译流程见[翻译文档](./lib/translate/readme.md)
+
+### 跨平台与平台隔离规范
+
+平台差异必须用 `process.platform` 隔离、不得改 Windows 既有路径（也不得修改 `src/main/native/WinCapture.cs`）。
