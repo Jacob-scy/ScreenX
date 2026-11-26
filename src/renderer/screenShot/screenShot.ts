@@ -46,11 +46,19 @@ let commandSavePath = "/dev/shm/screenx-img.png";
 let _useXDGDesktopProtal = false;
 
 const UNQUOTED_SHELL_META = /[;|&`$<>]/;
+const BATCH_SCRIPT_EXT = /\.(bat|cmd)$/i;
+
+export class InvalidScreenshotCommandError extends Error {
+    constructor() {
+        super("Invalid screenshot command");
+        this.name = "InvalidScreenshotCommandError";
+    }
+}
 
 /**
  * 将外部截屏器配置命令切分为可执行文件与参数数组（不经过 Shell 解析）：
  * - 支持单引号与双引号包裹含空格路径，保留 Windows 路径中的反斜杠
- * - 拒绝未加引号的管道、重定向、命令连接符等 Shell 元字符以及未闭合引号
+ * - 拒绝未加引号的管道、重定向、命令连接符等 Shell 元字符、未闭合引号及 .bat/.cmd 批处理文件
  */
 export function parseCommandArgv(
     command: string,
@@ -108,6 +116,10 @@ export function parseCommandArgv(
         tokens.push(current);
     }
     if (tokens.length === 0 || !tokens[0]) {
+        return null;
+    }
+    const normalizedBin = tokens[0].trim().replace(/\.+$/, "");
+    if (!normalizedBin || BATCH_SCRIPT_EXT.test(normalizedBin)) {
         return null;
     }
 
@@ -205,7 +217,7 @@ async function dispaly2screen(
                 try {
                     const parsed = parseCommandArgv(command);
                     if (!parsed) {
-                        throw new Error("Invalid screenshot command");
+                        throw new InvalidScreenshotCommandError();
                     }
                     const path = commandSavePath;
                     fs.rm(path, () => {});
@@ -215,8 +227,14 @@ async function dispaly2screen(
                     buffer = fs.readFileSync(path);
                     fs.rm(path, () => {});
                 } catch (error) {
+                    const msg =
+                        error instanceof InvalidScreenshotCommandError
+                            ? _t(
+                                  "不支持管道、重定向或批处理文件，请直接填写可执行文件及参数",
+                              )
+                            : _t("命令运行出错，无法读取截屏，请检查设置");
                     d({
-                        message: _t("命令运行出错，无法读取截屏，请检查设置"),
+                        message: msg,
                         buttons: [_t("确定")],
                     } as MessageBoxSyncOptions);
 

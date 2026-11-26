@@ -97,4 +97,16 @@ describe("parseCommandArgv - 外部截屏器命令安全切分", () => {
             parseCommandArgv('"C:\\Program Files\\Tool\\cap.exe -o a.png'),
         ).toBeNull();
     });
+
+    it("拦截 Windows .bat / .cmd 批处理文件（含大小写、引号包裹与末尾点号绕过），放行 powershell.exe", () => {
+        expect(parseCommandArgv("C:\\Tools\\cap.bat -o a.png")).toBeNull();
+        expect(parseCommandArgv('"C:\\Program Files\\cap.CMD" -o a.png')).toBeNull();
+        expect(parseCommandArgv('"C:\\Tools\\cap.bat." -o a.png')).toBeNull();
+        expect(
+            parseCommandArgv('powershell.exe -File "D:\\Scripts\\cap.ps1"'),
+        ).toEqual({
+            file: "powershell.exe",
+            args: ["-File", "D:\\Scripts\\cap.ps1"],
+        });
+    });
 });
