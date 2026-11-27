@@ -82,6 +82,7 @@ import {
     safeOpenExternal,
 } from "./open-url";
 import {
+    clampMacDingBounds,
     getPlatformShortcutDefaults,
     sanitizeSaveFileName,
 } from "./platform-defaults";
@@ -195,6 +196,12 @@ const screenShotArgs = [
 ] as const;
 
 const keepClip = store.get("保留截屏窗口");
+function shouldKeepClip(): boolean {
+    if (process.platform === "darwin") {
+        return store.get("保留截屏窗口") ?? true;
+    }
+    return Boolean(keepClip);
+}
 
 function mainUrl(fileName: string) {
     if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
@@ -326,6 +333,7 @@ async function copyText(callback: (t: string) => void) {
                     "-e",
                     'tell application "System Events" to key code 8 using command down',
                 ],
+                { timeout: 1500 },
                 () => resolve(),
             );
         });
@@ -970,7 +978,7 @@ app.whenReady().then(() => {
 
     // tmp目录
     if (!existsSync(tmpDir)) mkdir(tmpDir, () => {});
-    if (keepClip) {
+    if (shouldKeepClip()) {
         clipWindowState.initWindow();
     } else {
         new BrowserWindow({ show: false });
@@ -1744,7 +1752,7 @@ function exitFullScreen() {
             win.setIgnoreMouseEvents(false);
         }
     }
-    if (keepClip) {
+    if (shouldKeepClip()) {
         win?.setSimpleFullScreen(false);
         win?.hide();
         clipWindowState.reloadWindow();
@@ -2057,6 +2065,27 @@ function ding(img: NativeImage) {
     const nowPoint = screen.getCursorScreenPoint();
     const size = img.getSize();
     if (!size.width || !size.height) return;
+    if (isMac) {
+        const disp = screen.getDisplayNearestPoint(nowPoint);
+        const sf = disp.scaleFactor || 1;
+        // macOS Retina 下若剪贴板图像尺寸超过半屏物理分辨率，优先按逻辑尺寸还原再做屏幕边界保护
+        const logicalW =
+            sf > 1 && size.width > disp.bounds.width
+                ? Math.round(size.width / sf)
+                : size.width;
+        const logicalH =
+            sf > 1 && size.height > disp.bounds.height
+                ? Math.round(size.height / sf)
+                : size.height;
+        createDingWindow(
+            nowPoint.x,
+            nowPoint.y,
+            logicalW,
+            logicalH,
+            img.toDataURL(),
+        );
+        return;
+    }
     createDingWindow(
         nowPoint.x,
         nowPoint.y,
@@ -2067,13 +2096,18 @@ function ding(img: NativeImage) {
 }
 
 function createDingWindow(
-    x: number,
-    y: number,
-    w: number,
-    h: number,
+    rawX: number,
+    rawY: number,
+    rawW: number,
+    rawH: number,
     img: string,
     type: "translate" | "ding" = "ding",
 ) {
+    const targetDisplay = screen.getDisplayNearestPoint({ x: rawX, y: rawY });
+    const { x, y, w, h } = clampMacDingBounds(
+        { x: rawX, y: rawY, w: rawW, h: rawH },
+        targetDisplay.bounds,
+    );
     if (dingwindowList.size() === 0) {
         const screenL = screen.getAllDisplays();
         const id = Date.now();
@@ -2087,7 +2121,9 @@ function createDingWindow(
                 autoHideMenuBar: true,
                 enableLargerThanScreen: true, // mac
                 hasShadow: false,
-                ...(isMac ? { hiddenInMissionControl: true } : {}),
+                ...(isMac
+                    ? { hiddenInMissionControl: true, acceptFirstMouse: true }
+                    : {}),
                 webPreferences: {
                     nodeIntegration: true,
                     contextIsolation: false,
@@ -2146,7 +2182,7 @@ function createDingWindow(
                 w,
                 h,
                 img,
-                "ding",
+                isMac ? type : "ding",
             ]);
         }
     }

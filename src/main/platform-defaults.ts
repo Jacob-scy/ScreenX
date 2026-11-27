@@ -83,3 +83,37 @@ export function sanitizeSaveFileName(
         .trim();
     return cleaned || "Screenshot";
 }
+
+/**
+ * macOS 贴图初始矩形自适应约束：
+ * - 当剪贴板贴图（Retina 2x PNG）或超长拼接长截图尺寸超出目标显示器可视范围时，按原比例缩放到屏幕 86% 以内
+ * - 确保左上角与顶部悬浮工具栏始终位于当前屏幕边界内，不改变非 darwin 平台既有尺寸
+ */
+export function clampMacDingBounds(
+    rect: { x: number; y: number; w: number; h: number },
+    displayBounds: { x: number; y: number; width: number; height: number },
+    platform: NodeJS.Platform = process.platform,
+): { x: number; y: number; w: number; h: number } {
+    if (platform !== "darwin") {
+        return rect;
+    }
+    const maxW = Math.max(160, Math.floor(displayBounds.width * 0.86));
+    const maxH = Math.max(160, Math.floor(displayBounds.height * 0.86));
+    const scale = Math.min(
+        1,
+        maxW / Math.max(1, rect.w),
+        maxH / Math.max(1, rect.h),
+    );
+    const w = Math.max(48, Math.round(rect.w * scale));
+    const h = Math.max(48, Math.round(rect.h * scale));
+    const minX = displayBounds.x + 16;
+    const minY = displayBounds.y + 32;
+    const maxX = Math.max(minX, displayBounds.x + displayBounds.width - w - 16);
+    const maxY = Math.max(
+        minY,
+        displayBounds.y + displayBounds.height - h - 16,
+    );
+    const x = Math.min(maxX, Math.max(minX, Math.round(rect.x)));
+    const y = Math.min(maxY, Math.max(minY, Math.round(rect.y)));
+    return { x, y, w, h };
+}

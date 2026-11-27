@@ -15,6 +15,7 @@ import {
     isScreenCaptureGranted,
 } from "../src/main/macos-permissions";
 import {
+    clampMacDingBounds,
     getPlatformShortcutDefaults,
     sanitizeSaveFileName,
 } from "../src/main/platform-defaults";
@@ -197,5 +198,25 @@ describe("macOS 路径与外部命令分支兼容性", () => {
             file: "/usr/sbin/screencapture",
             args: ["-x", "/tmp/ScreenX/mac shot.png"],
         });
+    });
+
+    it("clampMacDingBounds 在 darwin 下按比例约束超长长截图贴图尺寸并保持 win32 原样返回", () => {
+        const display = { x: 0, y: 0, width: 1920, height: 1080 };
+        const tall = clampMacDingBounds(
+            { x: 1800, y: 950, w: 1000, h: 3000 },
+            display,
+            "darwin",
+        );
+        expect(tall.h).toBeLessThanOrEqual(Math.floor(1080 * 0.86));
+        expect(Math.abs(tall.w / tall.h - 1 / 3)).toBeLessThan(0.01);
+        expect(tall.x + tall.w).toBeLessThanOrEqual(1920 - 16);
+        expect(tall.y + tall.h).toBeLessThanOrEqual(1080 - 16);
+
+        const winUnchanged = clampMacDingBounds(
+            { x: 1800, y: 950, w: 1000, h: 3000 },
+            display,
+            "win32",
+        );
+        expect(winUnchanged).toEqual({ x: 1800, y: 950, w: 1000, h: 3000 });
     });
 });
