@@ -2,7 +2,11 @@
 
 import chroma from "chroma-js";
 import hotkeys from "hotkeys-js";
-import { ele2jsKeyCode, jsKeyCodeDisplay } from "../../../lib/key";
+import {
+    ele2jsKeyCode,
+    formatAcceleratorDisplay,
+    jsKeyCodeDisplay,
+} from "../../../lib/key";
 import open_with from "../../../lib/open_with";
 import store from "../../../lib/store/renderStore";
 import { writeTempScreenshot } from "../../../lib/temp_file";
@@ -33,6 +37,12 @@ import {
     filters,
 } from "fabric";
 import { findOffset } from "picture_match";
+import {
+    computeExpandedCanvasSize,
+    computeMacLongFinishView,
+    matchLongFramePair,
+    terminateMatchWorker,
+} from "./long-stitch";
 
 import initScreenShots, {
     pngBufferToImageData,
@@ -522,6 +532,23 @@ function 记忆框选f() {
 
 // 关闭
 async function closeWin() {
+    if (process.platform === "darwin") {
+        clearInterval(longClipTime);
+        if (longMouse !== null) {
+            clearInterval(longMouse);
+            longMouse = null;
+        }
+        longRunning = false;
+        longStopping = false;
+        longX.img = null;
+        longX.lastImg = null;
+        terminateMatchWorker();
+        for (const i of longHide) {
+            i.style.display = "";
+        }
+        renderSend("mac_long_state", [false]);
+        renderSend("windowIgnoreMouse", [false]);
+    }
     mainCanvas.width = clipCanvas.width = drawCanvas.width = mainCanvas.width; // 确保清空画布
     document.documentElement.style.display = "none";
     记忆框选f();
@@ -579,59 +606,57 @@ function openApp() {
 }
 
 let longCapturing = false;
+let longCapturePromise: Promise<void> | null = null;
+let longStopping = false;
 
-async function long_s() {
+async function long_s(allowDuringStop = false) {
     if (process.platform === "darwin") {
-        if (longCapturing) return;
-        longCapturing = true;
-        try {
-            const imgData = (await getNowScreen().capture()).toImageData();
-            if (imgData && imgData.width > 0 && imgData.height > 0) {
-                await addLong(imgData);
+        if (!longRunning && !allowDuringStop) return;
+        if (longStopping && !allowDuringStop) return;
+        if (longCapturing) {
+            if (allowDuringStop && longCapturePromise) {
+                await longCapturePromise;
             }
-        } finally {
-            longCapturing = false;
+            return;
         }
+        longCapturing = true;
+        longCapturePromise = (async () => {
+            try {
+                const imgData = (await getNowScreen().capture()).toImageData();
+                if (imgData && imgData.width > 0 && imgData.height > 0) {
+                    await addLong(imgData);
+                }
+            } finally {
+                longCapturing = false;
+                longCapturePromise = null;
+            }
+        })();
+        await longCapturePromise;
         return;
     }
     addLong((await getNowScreen().capture()).toImageData() ?? undefined);
 }
 
 async function startLong() {
+    if (process.platform === "darwin") {
+        if (longRunning) return;
+        autoDo = "no";
+        toolsX.long.el.el.style.backgroundColor = "";
+        toolsX.long.el.el.style.boxShadow = "";
+        renderSend("mac_long_state", [true]);
+    }
     initLong(finalRect);
     await long_s();
     renderSend("windowIgnoreMouse", [true]);
     if (process.platform === "darwin") {
+        // macOS 渲染进程中严禁调用 uiohook-napi（其 pthread cond_wait/uv_thread_join 在信号中断下会死锁渲染主线程）；
+        // 统一采用自适应高频定时器采样，同时兼容触控板惯性滚动、滚轮、键盘翻页且无需辅助功能权限。
         const autoMode = store.get("广截屏.模式") === "自动";
-        const trusted =
-            autoMode && renderSendSync("isMacAccessibilityTrusted", []);
-        if (autoMode && trusted) {
-            try {
-                uIOhook = require("uiohook-napi").uIOhook;
-                if (uIOhook) {
-                    uIOhook.removeAllListeners();
-                    uIOhook.start();
-                    uIOhook.on("keyup", () => {
-                        long_s();
-                    });
-                    uIOhook.on("wheel", () => {
-                        const n = Date.now();
-                        if (n - lastLong > 350) {
-                            lastLong = n;
-                            long_s();
-                        }
-                    });
-                }
-            } catch (err) {
-                console.warn("[MAC_LONG_SHOT] uIOhook unavailable:", err);
-            }
-        }
-        // 同时启用平滑动量滚动采样，确保未授辅助功能权限或触控板惯性滚动时也能可靠拼接
         const intervalMs = autoMode
-            ? 550
+            ? 350
             : Math.max(200, store.get("广截屏.t") || 800);
         longClipTime = setInterval(() => {
-            long_s();
+            void long_s();
         }, intervalMs);
         return;
     }
@@ -660,16 +685,43 @@ async function startLong() {
 function initLong(rect: number[]) {
     longRunning = true;
     longInited = true;
+    if (process.platform === "darwin") {
+        longStopping = false;
+        longX.img = null;
+        longX.lastImg = null;
+        longX.imgXY = { x: 0, y: 0 };
+        longX.lastXY = { x: 0, y: 0 };
+        clearInterval(longClipTime);
+        if (longMouse !== null) {
+            clearInterval(longMouse);
+            longMouse = null;
+        }
+    }
 
     longMouse = setInterval(
         () => {
             const { x, y } = renderSendSync("getMousePos", []).po;
+            if (process.platform === "darwin") {
+                if (longRunning && !longStopping) {
+                    const r = finishLongB.getBoundingClientRect();
+                    const hitFinish =
+                        r.width > 0 &&
+                        x >= r.left - 8 &&
+                        x <= r.right + 8 &&
+                        y >= r.top - 8 &&
+                        y <= r.bottom + 8;
+                    renderSend("windowIgnoreMouse", [!hitFinish]);
+                } else {
+                    renderSend("windowIgnoreMouse", [false]);
+                }
+                return;
+            }
             const el = document.elementsFromPoint(x, y);
             if (longRunning)
                 renderSend("windowIgnoreMouse", [!el.includes(finishLongB)]);
             else renderSend("windowIgnoreMouse", [false]);
         },
-        process.platform === "darwin" ? 150 : 1000,
+        process.platform === "darwin" ? 120 : 1000,
     );
 
     for (const i of longHide) {
@@ -682,34 +734,75 @@ function initLong(rect: number[]) {
     store.set("框选.记忆.rects", 记忆框选值);
 
     lr.style({
+        opacity: "1",
         left: `${rect[0] / ratio}px`,
         top: `${rect[1] / ratio}px`,
         width: `${rect[2] / ratio}px`,
         height: `${rect[3] / ratio}px`,
     });
-    const w = 16;
-    let right = 0;
-    let botton = 0;
-    if ((rect[2] + rect[3]) / ratio + w > window.innerHeight) {
-        if ((rect[0] + rect[2]) / ratio + w > window.innerWidth) {
+    if (process.platform === "darwin") {
+        const shortcutHint = formatAcceleratorDisplay(
+            store.get("全局工具快捷键.long") || "Control+Shift+L",
+        );
+        finishLongB.textContent = `✓ ${t("完成")}`;
+        finishLongB.title = `${t("结束广截屏")} (${shortcutHint} / Esc)`;
+        const cssLeft = rect[0] / ratio;
+        const cssTop = rect[1] / ratio;
+        const cssW = rect[2] / ratio;
+        const cssH = rect[3] / ratio;
+        const btnH = 34;
+        finishLongB.style.left = "auto";
+        finishLongB.style.top = "auto";
+        finishLongB.style.right = "0px";
+        finishLongB.style.bottom = "0px";
+        if (cssTop + cssH + btnH <= window.innerHeight) {
+            // 优先置于选区右下角外侧下方，避免按钮自身被截入拼接帧
+            finishLongB.style.bottom = `-${btnH}px`;
+            finishLongB.style.right = "0px";
+        } else if (cssTop - btnH >= 0) {
+            // 底部贴边时置于选区右上角外侧上方
+            finishLongB.style.bottom = "auto";
+            finishLongB.style.top = `-${btnH}px`;
+            finishLongB.style.right = "0px";
+        } else if (cssLeft + cssW + 96 <= window.innerWidth) {
+            finishLongB.style.right = "-88px";
+            finishLongB.style.bottom = "8px";
+        } else if (cssLeft >= 96) {
+            finishLongB.style.right = "auto";
+            finishLongB.style.left = "-88px";
+            finishLongB.style.bottom = "8px";
         } else {
-            right = -w;
+            finishLongB.style.right = "8px";
+            finishLongB.style.bottom = "8px";
         }
+        finishLongB.onclick = stopLong;
     } else {
-        botton = -w;
+        const w = 16;
+        let right = 0;
+        let botton = 0;
+        if ((rect[2] + rect[3]) / ratio + w > window.innerHeight) {
+            if ((rect[0] + rect[2]) / ratio + w > window.innerWidth) {
+            } else {
+                right = -w;
+            }
+        } else {
+            botton = -w;
+        }
+        finishLongB.style.right = `${right}px`;
+        finishLongB.style.bottom = `${botton}px`;
+        finishLongB.onclick = stopLong;
     }
-    finishLongB.style.right = `${right}px`;
-    finishLongB.style.bottom = `${botton}px`;
-    finishLongB.onclick = stopLong;
 
+    const previewGap = process.platform === "darwin" ? 20 : 16;
     let longWidth = 0;
     if (window.innerWidth / 2 > (rect[0] + rect[2] / 2) / ratio) {
         // 右边
         longPreview.style({ right: "0", left: "auto" });
-        longWidth = window.innerWidth - (rect[0] + rect[2]) / ratio - w;
+        longWidth =
+            window.innerWidth - (rect[0] + rect[2]) / ratio - previewGap;
     } else {
         longPreview.style({ left: "0" });
-        longWidth = rect[0] / ratio - w;
+        longWidth = rect[0] / ratio - previewGap;
     }
     longPreview.style({
         display: longWidth < 100 ? "none" : "",
@@ -720,17 +813,47 @@ function initLong(rect: number[]) {
 
 async function stopLong() {
     if (process.platform === "darwin") {
+        if (!longRunning || longStopping) return;
+        longStopping = true;
         lr.style({ opacity: "0" });
         clearInterval(longClipTime);
         if (longMouse !== null) {
             clearInterval(longMouse);
             longMouse = null;
         }
-        await long_s();
+        if (longCapturePromise) {
+            await longCapturePromise;
+        }
+        // 等待合成器刷新隐藏后的选区框，确保末帧截屏不含虚线框与完成按钮
+        await new Promise((r) => setTimeout(r, 24));
+        await long_s(true);
+        renderSend("mac_long_state", [false]);
         renderSend("windowIgnoreMouse", [false]);
         await addLong(undefined);
+        longStopping = false;
         for (const i of longHide) {
             i.style.display = "";
+        }
+        if (mainCanvas.width > 0 && mainCanvas.height > 0) {
+            const fit = computeMacLongFinishView(
+                mainCanvas.width,
+                mainCanvas.height,
+                window.innerWidth,
+                window.innerHeight,
+                ratio,
+            );
+            zoomW = mainCanvas.width * fit.zoom;
+            setEditorP(fit.zoom, fit.x, fit.y);
+            cleanCanvas();
+            drawClipRect();
+            whBar(finalRect);
+            isShowBars = true;
+            showBars(true);
+            followBar({ x: fit.barAnchorX, y: fit.barAnchorY });
+            toolBar.style.pointerEvents =
+                drawBar.style.pointerEvents =
+                whEl.el.style.pointerEvents =
+                    "auto";
         }
         renderSend("clip_show", []);
         return;
@@ -776,6 +899,29 @@ async function addLong(x: ImageData | undefined) {
     const dx = longFX === "xy" ? match.dx : 0;
     const dy = match.dy;
     const putImg = match.clipedImg;
+
+    if (process.platform === "darwin") {
+        const expanded = computeExpandedCanvasSize(
+            longX.img?.width || 0,
+            longX.img?.height || 0,
+            longX.imgXY.x,
+            longX.imgXY.y,
+            dx + longX.lastXY.x,
+            dy + longX.lastXY.y,
+            putImg.width,
+            putImg.height,
+        );
+        if (expanded.exceedsLimit) {
+            console.warn(
+                `[MAC_LONG_SHOT] Reached max canvas limit (${expanded.width}x${expanded.height}), auto-finishing`,
+            );
+            setTimeout(() => {
+                void stopLong();
+            }, 0);
+            return;
+        }
+    }
+
     longPutImg(putImg, dx + longX.lastXY.x, dy + longX.lastXY.y);
 
     longX.lastImg = canvas;
@@ -784,6 +930,33 @@ async function addLong(x: ImageData | undefined) {
 }
 
 async function longMatch(img0: HTMLCanvasElement, img1: HTMLCanvasElement) {
+    if (process.platform === "darwin") {
+        const id0 = img0
+            .getContext("2d")!
+            .getImageData(0, 0, img0.width, img0.height);
+        const id1 = img1
+            .getContext("2d")!
+            .getImageData(0, 0, img1.width, img1.height);
+        const m = await matchLongFramePair(id0, id1, longFX);
+        if (m.cropWidth <= 0 || m.cropHeight <= 0) {
+            return {
+                dx: 0,
+                dy: 0,
+                srcDX: 0,
+                srcDY: 0,
+                clipedImg: undefined,
+            };
+        }
+        const clip2Canvas = new OffscreenCanvas(m.cropWidth, m.cropHeight);
+        clip2Canvas.getContext("2d")!.drawImage(img1, -m.cropLeft, -m.cropTop);
+        return {
+            dx: m.dx,
+            dy: m.dy,
+            srcDX: m.srcDX,
+            srcDY: m.srcDY,
+            clipedImg: clip2Canvas,
+        };
+    }
     // match
     const m = await findOffset(
         img0.getContext("2d")!.getImageData(0, 0, img0.width, img0.height),
@@ -899,10 +1072,16 @@ function pjLong() {
     mainCanvas.width = clipCanvas.width = drawCanvas.width = oCanvas.width;
     mainCanvas.height = clipCanvas.height = drawCanvas.height = oCanvas.height;
 
-    const ggid = oCanvas
-        .getContext("2d")!
-        .getImageData(0, 0, oCanvas.width, oCanvas.height);
-    mainCanvas.getContext("2d")!.putImageData(ggid, 0, 0);
+    if (process.platform === "darwin") {
+        mainCanvas.getContext("2d")!.drawImage(oCanvas, 0, 0);
+        longX.img = null;
+        longX.lastImg = null;
+    } else {
+        const ggid = oCanvas
+            .getContext("2d")!
+            .getImageData(0, 0, oCanvas.width, oCanvas.height);
+        mainCanvas.getContext("2d")!.putImageData(ggid, 0, 0);
+    }
 
     finalRect = [0, 0, oCanvas.width, oCanvas.height];
 
@@ -1990,11 +2169,12 @@ function isInClipRect(p: editor_position) {
     const [x0, y0, width, height] = finalRect;
     const x1 = x0 + width;
     const y1 = y0 + height;
-    // 如果全屏,那允许框选
+    // 如果全屏,那允许框选（macOS 长截图完成态除外：避免点击/双击已拼接长图时误清空选区）
     if (
         !(
             finalRect[2] === mainCanvas.width &&
-            finalRect[3] === mainCanvas.height
+            finalRect[3] === mainCanvas.height &&
+            !(process.platform === "darwin" && longInited)
         )
     ) {
         if (x0 <= p.x && p.x <= x1 && y0 <= p.y && p.y <= y1) {
@@ -3796,10 +3976,42 @@ let willFilter: EditType["filter"] | "" = "";
 // ------
 
 document.body.style.opacity = "0";
+if (process.platform === "darwin") {
+    document.body.dataset.platform = "darwin";
+    window.addEventListener(
+        "keydown",
+        (e) => {
+            if (longRunning && (e.key === "Escape" || e.key === "Enter")) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                void stopLong();
+            }
+        },
+        true,
+    );
+}
 
 renderOn(
     "clip_init",
     async ([_displays, imgBuffer, mainid, act, reqId, macDisplayBuffers]) => {
+        if (process.platform === "darwin") {
+            clearInterval(longClipTime);
+            if (longMouse !== null) {
+                clearInterval(longMouse);
+                longMouse = null;
+            }
+            longRunning = false;
+            longStopping = false;
+            longInited = false;
+            longX.img = null;
+            longX.lastImg = null;
+            for (const i of longHide) {
+                i.style.display = "";
+            }
+            document.documentElement.style.display = "";
+            renderSend("mac_long_state", [false]);
+            renderSend("windowIgnoreMouse", [false]);
+        }
         const requestId = reqId || "unknown";
         console.log(
             `[SCREENSHOT_IMAGE_INJECT] requestId=${requestId} bufferLength=${imgBuffer?.length || 0}`,

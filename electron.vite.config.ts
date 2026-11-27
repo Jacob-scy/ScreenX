@@ -11,6 +11,9 @@ export default defineConfig(({ mode }) => ({
         },
     },
     renderer: {
+        worker: {
+            format: "es",
+        },
         optimizeDeps: {
             exclude: [
                 "node-screenshots",

@@ -1239,6 +1239,7 @@ function createClipWindow() {
         movable: false,
         enableLargerThanScreen: true,
         hasShadow: false,
+        ...(isMac ? { acceptFirstMouse: true } : {}),
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
@@ -1291,6 +1292,13 @@ function createClipWindow() {
     });
     return _clipWindow;
 }
+
+let macLongScreenshotRunning = false;
+mainOn("mac_long_state", ([running]) => {
+    if (isMac) {
+        macLongScreenshotRunning = Boolean(running);
+    }
+});
 
 mainOn("clip_show", () => {
     console.log(
@@ -1598,6 +1606,19 @@ async function startLongScreenshot(source = "unknown") {
     );
     console.log(`[SCREENSHOT_CAPTURE_START] requestId=${requestId}`);
     if (process.platform === "darwin") {
+        const activeClipWin = clipWindowState.getWindow();
+        if (
+            macLongScreenshotRunning &&
+            activeClipWin &&
+            !activeClipWin.isDestroyed() &&
+            activeClipWin.isVisible()
+        ) {
+            console.log(
+                `[MAC_LONG_STOP_TOGGLE] requestId=${requestId} stopping active long screenshot`,
+            );
+            mainSend(activeClipWin.webContents, "clip_stop_long", []);
+            return;
+        }
         const macBuffers = await captureMacDisplaysPhysicalBuffers();
         if (!macBuffers) {
             console.error(`[MAC_CAPTURE_ERROR] requestId=${requestId}`);
@@ -1643,6 +1664,7 @@ async function fullScreen(requestId?: string) {
     win.setAlwaysOnTop(true, "screen-saver");
     win.show();
     if (isMac) {
+        win.setIgnoreMouseEvents(false);
         win.setBounds({
             x: nearestScreen.bounds.x,
             y: nearestScreen.bounds.y,
@@ -1663,6 +1685,24 @@ async function sendCaptureEvent(
     requestId = "req-default",
     macDisplayBuffers?: Record<number, Uint8Array>,
 ) {
+    if (
+        process.platform === "darwin" &&
+        type === "long" &&
+        macLongScreenshotRunning
+    ) {
+        const activeClipWin = clipWindowState.getWindow();
+        if (
+            activeClipWin &&
+            !activeClipWin.isDestroyed() &&
+            activeClipWin.isVisible()
+        ) {
+            console.log(
+                `[MAC_LONG_STOP_SHORTCUT] requestId=${requestId} stopping active long screenshot`,
+            );
+            mainSend(activeClipWin.webContents, "clip_stop_long", []);
+            return;
+        }
+    }
     let resolvedMacBuffers = macDisplayBuffers;
     if (process.platform === "darwin" && !data && !resolvedMacBuffers) {
         const captured = await captureMacDisplaysPhysicalBuffers();
@@ -1698,6 +1738,12 @@ function exitFullScreen() {
     const timestamp = new Date().toISOString();
     console.log(`[${timestamp}][MAIN] SCREENSHOT_OVERLAY_CLOSE`);
     const win = clipWindowState.getWindow();
+    if (isMac) {
+        macLongScreenshotRunning = false;
+        if (win && !win.isDestroyed()) {
+            win.setIgnoreMouseEvents(false);
+        }
+    }
     if (keepClip) {
         win?.setSimpleFullScreen(false);
         win?.hide();

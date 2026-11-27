@@ -432,6 +432,35 @@ body input {
     background-color: transparent;
 }
 
+body[data-platform="darwin"] #long_rect {
+    pointer-events: none;
+    outline: 2px dashed #3b82f6;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.92);
+}
+
+body[data-platform="darwin"] #long_finish {
+    pointer-events: auto;
+    width: auto;
+    min-width: 68px;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 14px;
+    background-color: #ef4444;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 28px;
+    text-align: center;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+    user-select: none;
+    z-index: 20;
+}
+
+body[data-platform="darwin"] #long_finish:hover {
+    background-color: #dc2626;
+}
+
 /* 编辑栏 */
 .range-b {
     font-size: calc(var(--bar-size) / 3.75);

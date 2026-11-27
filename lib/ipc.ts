@@ -85,6 +85,7 @@ type Message = {
     save_file_path: (type: string) => string;
     ok_save: (m: string) => void;
     clip_stop_long: () => void;
+    mac_long_state: (running: boolean) => void;
     clip_switch_screen: (displayId: number) => void;
     clip_init: (
         displays: Electron.Display[],
