@@ -148,6 +148,16 @@ function iconBEl(src: IconType, title: string) {
 }
 
 const nav = ele("nav");
+if (process.platform === "darwin") {
+    document.documentElement.style.setProperty(
+        "--title-bar",
+        "max(20px, calc(env(titlebar-area-height, 28px) - var(--o-padding)))",
+    );
+    nav.style({
+        height: "var(--title-bar)",
+        top: "max(4px, calc((max(28px, env(titlebar-area-height, 28px)) - var(--title-bar)) / 2))",
+    });
+}
 const clipTipText =
     process.platform === "darwin"
         ? `${t("截屏")} (${formatAcceleratorDisplay(store.get("快捷键.截屏搜索.key") || "Control+Shift+C")})`
@@ -156,7 +166,11 @@ const longClipTipText =
     process.platform === "darwin"
         ? `${t("广截屏")} (${formatAcceleratorDisplay(store.get("全局工具快捷键.long") || "Control+Shift+L")})`
         : "万向滚动截图 (Alt+Shift+L)";
-const navClipBtn = button(iconBEl("screen", clipTipText)).on("click", () => {
+const navClipBtn = (
+    process.platform === "darwin"
+        ? iconBEl("screen", clipTipText)
+        : button(iconBEl("screen", clipTipText))
+).on("click", () => {
     console.log("[REAL_BUTTON_CLICK]", new Date().toISOString());
     console.log(
         "[BUTTON_TO_IPC] Sending trigger_screenshot",
@@ -164,12 +178,13 @@ const navClipBtn = button(iconBEl("screen", clipTipText)).on("click", () => {
     );
     renderSend("trigger_screenshot", []);
 });
-const navLongClipBtn = button(iconBEl("long_clip", longClipTipText)).on(
-    "click",
-    () => {
-        renderSend("trigger_long_screenshot", []);
-    },
-);
+const navLongClipBtn = (
+    process.platform === "darwin"
+        ? iconBEl("long_clip", longClipTipText)
+        : button(iconBEl("long_clip", longClipTipText))
+).on("click", () => {
+    renderSend("trigger_long_screenshot", []);
+});
 
 hotkeys(
     process.platform === "darwin"
@@ -218,7 +233,10 @@ nav.add([spacer(), ziCount]);
 
 const outMainEl = view()
     .style({
-        "--nav-height": "env(titlebar-area-height, 24px)",
+        "--nav-height":
+            process.platform === "darwin"
+                ? "max(28px, env(titlebar-area-height, 28px))"
+                : "env(titlebar-area-height, 24px)",
         display: "flex",
         flexDirection: "column",
         height: "calc(100vh - var(--nav-height))",
