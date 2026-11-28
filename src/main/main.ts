@@ -54,8 +54,12 @@ import {
     storeIpcArgsSchema,
 } from "../../lib/ipc";
 import {
+    type MacCaptureEndReason,
+    type MacWindowCandidate,
     computeMacOverlayBoundsCheck,
+    decideMacWindowRestoreAction,
     pickMacTargetDisplay,
+    selectMacWindowsToHide,
 } from "../../lib/mac-capture-utils";
 import type { SettingPath } from "../../lib/store/renderStore";
 import Store from "../../lib/store/store";
@@ -1388,6 +1392,7 @@ mainOn("clip_close", () => {
     exitFullScreen();
 });
 mainOn("clip_ocr", ([img, type]) => {
+    if (isMac) macPendingCaptureEndReason = "ocr";
     createMainWindow({ type: "ocr", content: img, arg0: type });
 });
 mainOn("clip_hide", async () => {
@@ -1611,6 +1616,123 @@ async function captureMacDisplaysPhysicalBuffers(): Promise<Record<
  */
 let screenshotInProgress = false;
 
+let macHiddenWindowsBeforeCapture: BrowserWindow[] = [];
+let macPendingCaptureEndReason: MacCaptureEndReason = "cancel";
+
+async function hideMacOwnWindowsForCapture(): Promise<BrowserWindow[]> {
+    if (!isMac) return [];
+    const clipWin = clipWindowState.getWindow();
+    const candidates: MacWindowCandidate[] = [];
+    const winById = new Map<number, BrowserWindow>();
+
+    for (const entry of Object.values(mainWindowL)) {
+        const w = entry?.win;
+        if (w && !w.isDestroyed()) {
+            candidates.push({
+                id: w.id,
+                kind: "editor",
+                visible: w.isVisible(),
+                minimized: w.isMinimized(),
+            });
+            winById.set(w.id, w);
+        }
+    }
+    if (settingWindow && !settingWindow.isDestroyed()) {
+        candidates.push({
+            id: settingWindow.id,
+            kind: "setting",
+            visible: settingWindow.isVisible(),
+            minimized: settingWindow.isMinimized(),
+        });
+        winById.set(settingWindow.id, settingWindow);
+    }
+    for (const [, entry] of dingwindowList.entries()) {
+        const w = entry?.win;
+        if (w && !w.isDestroyed()) {
+            candidates.push({
+                id: w.id,
+                kind: "ding",
+                visible: w.isVisible(),
+                minimized: w.isMinimized(),
+            });
+            winById.set(w.id, w);
+        }
+    }
+    if (clipWin && !clipWin.isDestroyed()) {
+        candidates.push({
+            id: clipWin.id,
+            kind: "clip",
+            visible: clipWin.isVisible(),
+            minimized: clipWin.isMinimized(),
+        });
+    }
+
+    const hideDing = store.get("截屏时隐藏贴图") === true;
+    const idsToHide = selectMacWindowsToHide(candidates, hideDing);
+    if (idsToHide.length === 0) {
+        macHiddenWindowsBeforeCapture = [];
+        return [];
+    }
+
+    const hidden: BrowserWindow[] = [];
+    const waitHidePromises: Promise<void>[] = [];
+    for (const id of idsToHide) {
+        const w = winById.get(id);
+        if (!w || w.isDestroyed() || !w.isVisible()) continue;
+        hidden.push(w);
+        waitHidePromises.push(
+            new Promise<void>((resolve) => {
+                let done = false;
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    resolve();
+                };
+                w.once("hide", finish);
+                setTimeout(finish, 120);
+                w.hide();
+            }),
+        );
+    }
+    macHiddenWindowsBeforeCapture = hidden;
+    macPendingCaptureEndReason = "cancel";
+    await Promise.all(waitHidePromises);
+    // 等待约 2 帧让 WindowServer 完成桌面合成，避免 ScreenX 自身窗口残留在冻结画面中
+    await new Promise((r) => setTimeout(r, 40));
+    console.log(
+        `[MAC_HIDE_OWN_WINDOWS] hiddenCount=${hidden.length} hideDing=${hideDing}`,
+    );
+    return hidden;
+}
+
+function restoreMacHiddenWindows(reason?: MacCaptureEndReason) {
+    if (!isMac) return;
+    const effectiveReason = reason ?? macPendingCaptureEndReason;
+    macPendingCaptureEndReason = "cancel";
+    const toRestore = macHiddenWindowsBeforeCapture.splice(0);
+    if (toRestore.length === 0) return;
+
+    const decision = decideMacWindowRestoreAction(
+        effectiveReason,
+        toRestore.length,
+    );
+    console.log(
+        `[MAC_RESTORE_OWN_WINDOWS] reason=${effectiveReason} count=${toRestore.length} restoreInactive=${decision.restoreInactive} focusEditor=${decision.focusEditor}`,
+    );
+    for (const w of toRestore) {
+        if (w.isDestroyed()) continue;
+        if (
+            decision.focusEditor &&
+            Object.values(mainWindowL).some((e) => e.win === w)
+        ) {
+            w.show();
+            w.focus();
+        } else if (decision.restoreInactive) {
+            w.showInactive();
+        }
+    }
+}
+
 async function startScreenshot(imgPath?: string, source = "unknown") {
     if (screenshotInProgress) {
         console.warn(
@@ -1625,9 +1747,11 @@ async function startScreenshot(imgPath?: string, source = "unknown") {
 
     try {
         if (!imgPath && process.platform === "darwin") {
+            await hideMacOwnWindowsForCapture();
             const macBuffers = await captureMacDisplaysPhysicalBuffers();
             if (!macBuffers) {
                 console.error(`[MAC_CAPTURE_ERROR] requestId=${requestId}`);
+                restoreMacHiddenWindows("cancel");
                 return;
             }
             console.log(
@@ -1687,9 +1811,11 @@ async function startLongScreenshot(source = "unknown") {
             mainSend(activeClipWin.webContents, "clip_stop_long", []);
             return;
         }
+        await hideMacOwnWindowsForCapture();
         const macBuffers = await captureMacDisplaysPhysicalBuffers();
         if (!macBuffers) {
             console.error(`[MAC_CAPTURE_ERROR] requestId=${requestId}`);
+            restoreMacHiddenWindows("cancel");
             return;
         }
         await sendCaptureEvent(undefined, "long", requestId, macBuffers);
@@ -1871,6 +1997,9 @@ function exitFullScreen() {
         clipWindowState.reloadWindow();
     } else {
         clipWindowState.closeWindow();
+    }
+    if (isMac) {
+        restoreMacHiddenWindows();
     }
 }
 
@@ -3208,6 +3337,7 @@ const defaultSetting: setting = {
     保存名称: { 前缀: "Screenshot-", 时间: "YYYY-MM-DD-HH-mm-ss-S", 后缀: "" },
     框选后默认操作: "no",
     截图后行为: "copy",
+    截屏时隐藏贴图: false,
     快速截屏: { 模式: "clip", 路径: "" },
     引擎: {
         记忆: {

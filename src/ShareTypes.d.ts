@@ -202,6 +202,7 @@ export interface setting {
     保存名称: { 前缀: string; 时间: string; 后缀: string };
     框选后默认操作: "no" | 功能;
     截图后行为: "copy" | "editor" | "ding";
+    截屏时隐藏贴图?: boolean;
     快速截屏: { 模式: "clip" | "path"; 路径: string };
     引擎: {
         记忆: {

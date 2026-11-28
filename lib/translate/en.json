@@ -846,5 +846,7 @@
     "e581d2": "Global Pin to Screen",
     "e15515": "Selection",
     "3b824e": "In-Capture",
-    "8a37ee": "Shortcut conflict; restored previous value"
+    "8a37ee": "Shortcut conflict; restored previous value",
+    "2f343e": "Hide pinned images during capture",
+    "1f8272": "Hide pinned floating images before capturing the screen"
 }

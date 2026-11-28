@@ -101,3 +101,55 @@ export function computeMacOverlayZoom(
     const ratio = canvasW / viewportW;
     return { zoomX, zoomY, zoom, ratio, aspectMismatch };
 }
+
+export type MacWindowKind = "editor" | "setting" | "ding" | "clip" | "other";
+
+export interface MacWindowCandidate {
+    id: number;
+    kind: MacWindowKind;
+    visible: boolean;
+    minimized?: boolean;
+}
+
+export function selectMacWindowsToHide(
+    windows: MacWindowCandidate[],
+    hideDing: boolean,
+): number[] {
+    const ids: number[] = [];
+    for (const w of windows) {
+        if (!w.visible || w.minimized) continue;
+        if (w.kind === "clip") continue;
+        if (w.kind === "ding" && !hideDing) continue;
+        if (w.kind === "editor" || w.kind === "setting" || w.kind === "ding") {
+            ids.push(w.id);
+        }
+    }
+    return ids;
+}
+
+export type MacCaptureEndReason =
+    | "cancel"
+    | "copy"
+    | "save"
+    | "ding"
+    | "editor"
+    | "ocr";
+
+export function decideMacWindowRestoreAction(
+    reason: MacCaptureEndReason,
+    hiddenWindowCount: number,
+): {
+    restoreInactive: boolean;
+    focusEditor: boolean;
+} {
+    if (reason === "editor" || reason === "ocr") {
+        return {
+            restoreInactive: hiddenWindowCount > 0,
+            focusEditor: true,
+        };
+    }
+    return {
+        restoreInactive: hiddenWindowCount > 0,
+        focusEditor: false,
+    };
+}
