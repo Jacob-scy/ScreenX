@@ -53,6 +53,10 @@ import {
     mainSend,
     storeIpcArgsSchema,
 } from "../../lib/ipc";
+import {
+    computeMacOverlayBoundsCheck,
+    pickMacTargetDisplay,
+} from "../../lib/mac-capture-utils";
 import type { SettingPath } from "../../lib/store/renderStore";
 import Store from "../../lib/store/store";
 import time_format from "../../lib/time_format";
@@ -1276,15 +1280,22 @@ const clipWindowState = createClipWindowState({
 const getClipWin = () => clipWindowState.getReadyWindow();
 /** 初始化截屏后台窗口 */
 function createClipWindow() {
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const initialSize = isMac
+        ? primaryDisplay.bounds
+        : primaryDisplay.workAreaSize;
     const _clipWindow = new BrowserWindow({
         icon: theIcon,
-        width: screen.getPrimaryDisplay().workAreaSize.width,
-        height: screen.getPrimaryDisplay().workAreaSize.height,
+        ...(isMac
+            ? { x: primaryDisplay.bounds.x, y: primaryDisplay.bounds.y }
+            : {}),
+        width: initialSize.width,
+        height: initialSize.height,
         show: false,
         alwaysOnTop: true,
         transparent: true,
         frame: false,
-        resizable: false,
+        resizable: isMac,
         fullscreenable: false,
         skipTaskbar: true,
         autoHideMenuBar: true,
@@ -1295,9 +1306,14 @@ function createClipWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            zoomFactor: store.get("全局.缩放") || 1.0,
+            zoomFactor: isMac ? 1.0 : store.get("全局.缩放") || 1.0,
         },
     });
+    if (isMac) {
+        _clipWindow.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+        });
+    }
 
     if (isMac) {
         _clipWindow.setVisibleOnAllWorkspaces(true, {
@@ -1694,39 +1710,83 @@ function showPhoto(imgPath?: string) {
     startScreenshot(imgPath, "global-shortcut");
 }
 
-async function fullScreen(requestId?: string) {
-    const nearestScreen = screen.getDisplayNearestPoint(
-        screen.getCursorScreenPoint(),
-    );
+let macActiveCaptureDisplayId: number | undefined;
+
+function verifyAndCorrectMacOverlayBounds(
+    win: BrowserWindow,
+    target: Electron.Rectangle,
+    requestId?: string,
+) {
+    if (!isMac || win.isDestroyed()) return;
+    const actual = win.getBounds();
+    const content = win.getContentBounds();
+    const check = computeMacOverlayBoundsCheck(actual, target);
+    if (!check.ok) {
+        console.warn(
+            `[CLIP_WINDOW_BOUNDS_MISMATCH] requestId=${requestId || "unknown"} actual=${JSON.stringify(actual)} content=${JSON.stringify(content)} target=${JSON.stringify(target)} mismatch=${JSON.stringify(check.mismatch)} -> auto-correcting`,
+        );
+        try {
+            win.setResizable(true);
+            win.setBounds(target, false);
+            win.setContentSize(target.width, target.height);
+        } catch (err) {
+            console.error("[CLIP_WINDOW_BOUNDS_CORRECT_ERROR]", err);
+        }
+    }
+}
+
+async function fullScreen(requestId?: string, targetDisplayId?: number) {
+    const allDisplays = screen.getAllDisplays();
+    const cursorPt = screen.getCursorScreenPoint();
+    const nearestScreen = isMac
+        ? (pickMacTargetDisplay(
+              allDisplays,
+              cursorPt,
+              targetDisplayId ?? macActiveCaptureDisplayId,
+          ) ?? screen.getPrimaryDisplay())
+        : screen.getDisplayNearestPoint(cursorPt);
     console.log(
         `[MAIN] SCREENSHOT_DISPLAY_DETECTED: id=${nearestScreen.id}, bounds=[${nearestScreen.bounds.x},${nearestScreen.bounds.y},${nearestScreen.bounds.width},${nearestScreen.bounds.height}], scaleFactor=${nearestScreen.scaleFactor}`,
     );
     const win = await getClipWin();
 
-    // Windows 平台必须完整设置宽高！
-    win.setBounds({
-        x: nearestScreen.bounds.x,
-        y: nearestScreen.bounds.y,
-        width: nearestScreen.bounds.width,
-        height: nearestScreen.bounds.height,
-    });
-    console.log(
-        `[CLIP_WINDOW_BOUNDS] requestId=${requestId || "unknown"} bounds=[${nearestScreen.bounds.x},${nearestScreen.bounds.y},${nearestScreen.bounds.width},${nearestScreen.bounds.height}] scaleFactor=${nearestScreen.scaleFactor}`,
-    );
-    win.setAlwaysOnTop(true, "screen-saver");
-    win.show();
     if (isMac) {
+        macActiveCaptureDisplayId = nearestScreen.id;
+        win.webContents.setZoomFactor(1.0);
+        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        win.setResizable(true);
+        win.setBounds(nearestScreen.bounds, false);
+        win.setAlwaysOnTop(true, "screen-saver");
+        win.show();
         win.setIgnoreMouseEvents(false);
+        verifyAndCorrectMacOverlayBounds(win, nearestScreen.bounds, requestId);
+        win.focus();
+        setTimeout(() => {
+            if (!win.isDestroyed() && win.isVisible()) {
+                verifyAndCorrectMacOverlayBounds(
+                    win,
+                    nearestScreen.bounds,
+                    requestId,
+                );
+            }
+        }, 60);
+    } else {
+        // Windows 平台必须完整设置宽高！
         win.setBounds({
             x: nearestScreen.bounds.x,
             y: nearestScreen.bounds.y,
             width: nearestScreen.bounds.width,
             height: nearestScreen.bounds.height,
         });
+        win.setAlwaysOnTop(true, "screen-saver");
+        win.show();
+        win.focus();
     }
-    win.focus();
     console.log(
-        `[CLIP_WINDOW_SHOW] requestId=${requestId || "unknown"} bounds=[${win.getBounds().x},${win.getBounds().y},${win.getBounds().width},${win.getBounds().height}], isVisible=${win.isVisible()}, isAlwaysOnTop=${win.isAlwaysOnTop()}`,
+        `[CLIP_WINDOW_BOUNDS] requestId=${requestId || "unknown"} bounds=[${nearestScreen.bounds.x},${nearestScreen.bounds.y},${nearestScreen.bounds.width},${nearestScreen.bounds.height}] scaleFactor=${nearestScreen.scaleFactor}`,
+    );
+    console.log(
+        `[CLIP_WINDOW_SHOW] requestId=${requestId || "unknown"} bounds=[${win.getBounds().x},${win.getBounds().y},${win.getBounds().width},${win.getBounds().height}], contentBounds=[${win.getContentBounds().x},${win.getContentBounds().y},${win.getContentBounds().width},${win.getContentBounds().height}], isVisible=${win.isVisible()}, isAlwaysOnTop=${win.isAlwaysOnTop()}`,
     );
     console.log(`[OVERLAY_VISIBLE] requestId=${requestId || "unknown"}`);
 }
@@ -1764,9 +1824,18 @@ async function sendCaptureEvent(
 
     console.log(`[CLIP_WINDOW_CREATE] requestId=${requestId}`);
 
+    const allDisplays = screen.getAllDisplays();
+    const targetDisplay = isMac
+        ? (pickMacTargetDisplay(allDisplays, screen.getCursorScreenPoint()) ??
+          screen.getPrimaryDisplay())
+        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    if (isMac) {
+        macActiveCaptureDisplayId = targetDisplay.id;
+    }
+
     // The overlay must be visible before its renderer receives the image. Its
     // canvas starts transparent, so users never see an uninitialised frame.
-    await fullScreen(requestId);
+    await fullScreen(requestId, targetDisplay.id);
 
     const win = await getClipWin();
     console.log(
@@ -1776,9 +1845,9 @@ async function sendCaptureEvent(
         `[CLIP_IMAGE_INJECT] requestId=${requestId} bufferLength=${data?.length || 0}`,
     );
     mainSend(win?.webContents, "clip_init", [
-        screen.getAllDisplays(),
+        allDisplays,
         data,
-        screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
+        targetDisplay.id,
         type,
         requestId,
         resolvedMacBuffers,

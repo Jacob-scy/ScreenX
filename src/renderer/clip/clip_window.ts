@@ -70,6 +70,7 @@ import {
     view,
 } from "dkh-ui";
 import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
+import { computeMacOverlayZoom } from "../../../lib/mac-capture-utils";
 import { typedEntries, typedKeys } from "../../../lib/utils";
 import type {
     EditType,
@@ -4581,7 +4582,45 @@ renderOn(
             zoomW = i.size.width;
             ratio = i.scaleFactor || window.devicePixelRatio || 1;
         }
-        setEditorP(1 / ratio, 0, 0);
+        if (process.platform === "darwin" && wx.type === "normal") {
+            const syncMacScale = () => {
+                if (mainCanvas.width <= 0 || mainCanvas.height <= 0) return;
+                const fitted = computeMacOverlayZoom(
+                    mainCanvas.width,
+                    mainCanvas.height,
+                    window.innerWidth,
+                    window.innerHeight,
+                    i.scaleFactor || window.devicePixelRatio || 1,
+                );
+                ratio = fitted.ratio;
+                setEditorP(fitted.zoom, 0, 0);
+                if (fitted.aspectMismatch) {
+                    console.warn(
+                        `[MAC_OVERLAY_ASPECT_MISMATCH] canvas=${mainCanvas.width}x${mainCanvas.height} viewport=${window.innerWidth}x${window.innerHeight} zoomX=${fitted.zoomX.toFixed(4)} zoomY=${fitted.zoomY.toFixed(4)}`,
+                    );
+                    editor.el.style.transform = `scale(${fitted.zoomX}, ${fitted.zoomY}) translateX(0px) translateY(0px)`;
+                }
+                console.log(
+                    `[MAC_OVERLAY_GEOMETRY] canvas=${mainCanvas.width}x${mainCanvas.height} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio} ratio=${ratio.toFixed(4)} zoom=${fitted.zoom.toFixed(4)}`,
+                );
+            };
+            syncMacScale();
+            if (
+                !(window as unknown as { __macOverlayResizeBound?: boolean })
+                    .__macOverlayResizeBound
+            ) {
+                (
+                    window as unknown as { __macOverlayResizeBound?: boolean }
+                ).__macOverlayResizeBound = true;
+                window.addEventListener("resize", () => {
+                    if (document.documentElement.style.display !== "none") {
+                        syncMacScale();
+                    }
+                });
+            }
+        } else {
+            setEditorP(1 / ratio, 0, 0);
+        }
 
         document.body.style.opacity = "1";
         console.log(
@@ -4628,7 +4667,62 @@ renderOn(
                     if (process.platform === "darwin" && wx.type === "normal") {
                         zoomW = i.size.width;
                         ratio = i.scaleFactor || 1;
-                        setEditorP(1 / ratio, 0, 0);
+                        if (
+                            process.platform === "darwin" &&
+                            wx.type === "normal"
+                        ) {
+                            const syncMacScale = () => {
+                                if (
+                                    mainCanvas.width <= 0 ||
+                                    mainCanvas.height <= 0
+                                )
+                                    return;
+                                const fitted = computeMacOverlayZoom(
+                                    mainCanvas.width,
+                                    mainCanvas.height,
+                                    window.innerWidth,
+                                    window.innerHeight,
+                                    i.scaleFactor ||
+                                        window.devicePixelRatio ||
+                                        1,
+                                );
+                                ratio = fitted.ratio;
+                                setEditorP(fitted.zoom, 0, 0);
+                                if (fitted.aspectMismatch) {
+                                    console.warn(
+                                        `[MAC_OVERLAY_ASPECT_MISMATCH] canvas=${mainCanvas.width}x${mainCanvas.height} viewport=${window.innerWidth}x${window.innerHeight} zoomX=${fitted.zoomX.toFixed(4)} zoomY=${fitted.zoomY.toFixed(4)}`,
+                                    );
+                                    editor.el.style.transform = `scale(${fitted.zoomX}, ${fitted.zoomY}) translateX(0px) translateY(0px)`;
+                                }
+                                console.log(
+                                    `[MAC_OVERLAY_GEOMETRY] canvas=${mainCanvas.width}x${mainCanvas.height} viewport=${window.innerWidth}x${window.innerHeight} dpr=${window.devicePixelRatio} ratio=${ratio.toFixed(4)} zoom=${fitted.zoom.toFixed(4)}`,
+                                );
+                            };
+                            syncMacScale();
+                            if (
+                                !(
+                                    window as unknown as {
+                                        __macOverlayResizeBound?: boolean;
+                                    }
+                                ).__macOverlayResizeBound
+                            ) {
+                                (
+                                    window as unknown as {
+                                        __macOverlayResizeBound?: boolean;
+                                    }
+                                ).__macOverlayResizeBound = true;
+                                window.addEventListener("resize", () => {
+                                    if (
+                                        document.documentElement.style
+                                            .display !== "none"
+                                    ) {
+                                        syncMacScale();
+                                    }
+                                });
+                            }
+                        } else {
+                            setEditorP(1 / ratio, 0, 0);
+                        }
                         renderSend("clip_switch_screen", [i.id]);
                         applyWindowsForScreen(i);
                         edgeRect.length = 0;

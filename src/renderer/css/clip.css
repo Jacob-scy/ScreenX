@@ -462,6 +462,15 @@ body[data-platform="darwin"] #long_finish:hover {
 }
 
 /* macOS 现代截图主流程与横向直出标注工具栏（严格隔离在 [data-platform="darwin"]） */
+html[data-platform="darwin"] body {
+    background-color: transparent !important;
+}
+
+html[data-platform="darwin"] #editor {
+    top: 0 !important;
+    left: 0 !important;
+}
+
 html[data-platform="darwin"] #tool_bar,
 html[data-platform="darwin"] #draw_bar {
     display: none !important;
