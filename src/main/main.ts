@@ -736,18 +736,41 @@ app.whenReady().then(() => {
         contextMenu = Menu.buildFromTemplate([
             {
                 label: `${t("自动识别")}`,
+                ...(isMac && store.get("快捷键.自动识别.key")
+                    ? { accelerator: store.get("快捷键.自动识别.key") }
+                    : {}),
                 click: () => {
                     autoOpen();
                 },
             },
             {
                 label: t("截屏搜索"),
+                ...(isMac && store.get("快捷键.截屏搜索.key")
+                    ? { accelerator: store.get("快捷键.截屏搜索.key") }
+                    : {}),
                 click: () => {
                     setTimeout(() => {
                         showPhoto();
                     }, store.get("主搜索功能.截屏搜索延迟"));
                 },
             },
+            ...(isMac
+                ? [
+                      {
+                          label: t("长截图"),
+                          ...(store.get("全局工具快捷键.long")
+                              ? {
+                                    accelerator: store.get(
+                                        "全局工具快捷键.long",
+                                    ),
+                                }
+                              : {}),
+                          click: () => {
+                              startLongScreenshot();
+                          },
+                      },
+                  ]
+                : []),
             {
                 label: t("选中搜索"),
                 click: () => {
@@ -773,6 +796,9 @@ app.whenReady().then(() => {
             },
             {
                 label: t("剪贴板贴图"),
+                ...(isMac && store.get("快捷键.剪贴板贴图.key")
+                    ? { accelerator: store.get("快捷键.剪贴板贴图.key") }
+                    : {}),
                 click: () => {
                     dingFromClipBoard();
                 },
@@ -839,12 +865,30 @@ app.whenReady().then(() => {
                     createMainWindow({ type: "text", content: "" });
                 },
             },
-            {
-                label: t("设置"),
-                click: () => {
-                    createSettingWindow();
-                },
-            },
+            ...(isMac
+                ? [
+                      {
+                          label: t("偏好设置…"),
+                          accelerator: "Command+,",
+                          click: () => {
+                              createSettingWindow();
+                          },
+                      },
+                      {
+                          label: t("快捷键…"),
+                          click: () => {
+                              createSettingWindow("shortcuts");
+                          },
+                      },
+                  ]
+                : [
+                      {
+                          label: t("设置"),
+                          click: () => {
+                              createSettingWindow();
+                          },
+                      },
+                  ]),
             {
                 label: t("教程帮助"),
                 click: () => {
@@ -2384,9 +2428,14 @@ function toggleMainWindowFromTray() {
 
 let settingWindow: BrowserWindow | null = null;
 
-async function createSettingWindow() {
+async function createSettingWindow(initialTab?: string) {
     if (settingWindow && !settingWindow.isDestroyed()) {
         settingWindow.focus();
+        if (initialTab) {
+            mainSend(settingWindow.webContents, "settingSelectTab", [
+                initialTab,
+            ]);
+        }
         return;
     }
     settingWindow = new BrowserWindow({
@@ -2410,8 +2459,41 @@ async function createSettingWindow() {
 
     settingWindow.webContents.on("did-finish-load", () => {
         settingWindow?.webContents.setZoomFactor(store.get("全局.缩放") || 1.0);
+        if (initialTab && settingWindow && !settingWindow.isDestroyed()) {
+            mainSend(settingWindow.webContents, "settingSelectTab", [
+                initialTab,
+            ]);
+        }
     });
 }
+
+mainOn("openSetting", ([tab]) => {
+    createSettingWindow(tab);
+});
+
+mainOn("macPermissionStatus", () => {
+    if (!isMac) {
+        return { screen: "granted", accessibility: true };
+    }
+    let screenStatus = "unknown";
+    try {
+        screenStatus = systemPreferences.getMediaAccessStatus("screen");
+    } catch {}
+    let accessibility = false;
+    try {
+        accessibility = systemPreferences.isTrustedAccessibilityClient(false);
+    } catch {}
+    return { screen: screenStatus, accessibility };
+});
+
+mainOn("macOpenPrivacySettings", ([kind]) => {
+    if (!isMac) return;
+    const url =
+        kind === "screen"
+            ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+    shell.openExternal(url);
+});
 
 async function createHelpWindow() {
     shell.openExternal("https://screenx.jacobscy.xyz/#usage");

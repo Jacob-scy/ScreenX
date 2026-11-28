@@ -20,6 +20,7 @@ export interface setting {
         剪贴板贴图: { key: string };
     };
     点击托盘自动截图: boolean;
+    mac首次引导已完成?: boolean;
     全局工具快捷键: { [key in 功能]: string };
     工具快捷键: { [key in 功能]: string };
     截屏编辑快捷键: {

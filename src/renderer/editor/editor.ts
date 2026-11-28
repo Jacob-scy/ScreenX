@@ -224,12 +224,203 @@ const editOnOtherEl = buttonSwitch(
 });
 nav.add([editOnOtherEl]);
 
+if (process.platform === "darwin") {
+    const navSettingBtn = iconBEl("setting", `${t("偏好设置…")} (⌘,)`).on(
+        "click",
+        () => {
+            renderSend("openSetting", []);
+        },
+    );
+    nav.add([navSettingBtn]);
+    hotkeys("command+,", (e) => {
+        e.preventDefault();
+        renderSend("openSetting", []);
+    });
+}
+
 const ziCount = view().style({
     // @ts-ignore
     "-webkit-app-region": "no-drag",
     color: cssColor.font.light,
 });
 nav.add([spacer(), ziCount]);
+
+if (process.platform === "darwin" && store.get("mac首次引导已完成") !== true) {
+    const permStatus = renderSendSync("macPermissionStatus", []);
+    const screenGranted = permStatus?.screen === "granted";
+    const accGranted = Boolean(permStatus?.accessibility);
+
+    const dismissOnboarding = () => {
+        store.set("mac首次引导已完成", true);
+        onboardingOverlay.remove();
+    };
+
+    const shortcutRows = [
+        {
+            name: t("截屏搜索"),
+            key: formatAcceleratorDisplay(
+                store.get("快捷键.截屏搜索.key") || "Control+Shift+C",
+            ),
+        },
+        {
+            name: t("长截图"),
+            key: formatAcceleratorDisplay(
+                store.get("全局工具快捷键.long") || "Control+Shift+L",
+            ),
+        },
+        {
+            name: t("剪贴板贴图"),
+            key: formatAcceleratorDisplay(
+                store.get("快捷键.剪贴板贴图.key") || "Control+Shift+B",
+            ),
+        },
+        {
+            name: t("自动识别"),
+            key: formatAcceleratorDisplay(
+                store.get("快捷键.自动识别.key") || "Control+Shift+V",
+            ),
+        },
+        { name: t("偏好设置…"), key: "⌘," },
+    ];
+
+    const onboardingOverlay = view()
+        .attr({ id: "mac_onboarding_overlay" })
+        .addInto();
+    const card = view("y")
+        .attr({ id: "mac_onboarding_card" })
+        .addInto(onboardingOverlay);
+
+    card.add([
+        view("x")
+            .class("mac_onb_header")
+            .add([
+                view("y").add([
+                    ele("h2")
+                        .class("mac_onb_title")
+                        .add(noI18n(t("欢迎使用 ScreenX"))),
+                    ele("p")
+                        .class("mac_onb_sub")
+                        .add(
+                            noI18n(
+                                t(
+                                    "macOS 快捷截图、实时标注、离线 OCR 与贴图效率工具",
+                                ),
+                            ),
+                        ),
+                ]),
+                iconBEl("close", t("关闭"))
+                    .class("mac_onb_close")
+                    .on("click", dismissOnboarding),
+            ]),
+        view("y")
+            .class("mac_onb_section")
+            .add([
+                ele("div")
+                    .class("mac_onb_sec_title")
+                    .add(noI18n(t("核心快捷键"))),
+                view("y")
+                    .class("mac_onb_list")
+                    .add(
+                        shortcutRows.map((row) =>
+                            view("x")
+                                .class("mac_onb_row")
+                                .add([
+                                    txt(row.name, true),
+                                    spacer(),
+                                    ele("kbd").add(noI18n(row.key)),
+                                ]),
+                        ),
+                    ),
+            ]),
+        view("y")
+            .class("mac_onb_section")
+            .add([
+                ele("div")
+                    .class("mac_onb_sec_title")
+                    .add(noI18n(t("系统权限检查"))),
+                view("y")
+                    .class("mac_onb_list")
+                    .add([
+                        view("x")
+                            .class("mac_onb_row")
+                            .add([
+                                txt(t("屏幕录制权限"), true),
+                                spacer(),
+                                ele("span")
+                                    .class(
+                                        screenGranted
+                                            ? "mac_perm_ok"
+                                            : "mac_perm_warn",
+                                    )
+                                    .add(
+                                        noI18n(
+                                            screenGranted
+                                                ? t("已授权")
+                                                : t("待授权"),
+                                        ),
+                                    ),
+                                button(noI18n(t("前往授权")))
+                                    .class("mac_onb_link_btn")
+                                    .on("click", () => {
+                                        renderSend("macOpenPrivacySettings", [
+                                            "screen",
+                                        ]);
+                                    }),
+                            ]),
+                        view("x")
+                            .class("mac_onb_row")
+                            .add([
+                                txt(t("辅助功能权限"), true),
+                                spacer(),
+                                ele("span")
+                                    .class(
+                                        accGranted
+                                            ? "mac_perm_ok"
+                                            : "mac_perm_warn",
+                                    )
+                                    .add(
+                                        noI18n(
+                                            accGranted
+                                                ? t("已授权")
+                                                : t("待授权"),
+                                        ),
+                                    ),
+                                button(noI18n(t("前往授权")))
+                                    .class("mac_onb_link_btn")
+                                    .on("click", () => {
+                                        renderSend("macOpenPrivacySettings", [
+                                            "accessibility",
+                                        ]);
+                                    }),
+                            ]),
+                    ]),
+            ]),
+        view("x")
+            .class("mac_onb_footer")
+            .add([
+                button(noI18n(t("查看全部快捷键")))
+                    .class("mac_onb_secondary")
+                    .on("click", () => {
+                        dismissOnboarding();
+                        renderSend("openSetting", ["shortcuts"]);
+                    }),
+                spacer(),
+                button(noI18n(t("开始使用")))
+                    .class("mac_onb_primary")
+                    .on("click", dismissOnboarding),
+            ]),
+    ]);
+
+    window.addEventListener(
+        "keydown",
+        (e) => {
+            if (e.key === "Escape" && onboardingOverlay.el.isConnected) {
+                dismissOnboarding();
+            }
+        },
+        { once: true },
+    );
+}
 
 const outMainEl = view()
     .style({

@@ -16,7 +16,7 @@ const { app, BrowserWindow, nativeTheme, screen, nativeImage } = require("electr
 const OUT_DIR = "/tmp/screenx-ui";
 const USER_DATA_DIR = "/tmp/screenx-ui/layout-userdata";
 fs.mkdirSync(USER_DATA_DIR, { recursive: true });
-fs.writeFileSync(path.join(USER_DATA_DIR, "config.json"), JSON.stringify({ 保留截屏窗口: true }));
+fs.writeFileSync(path.join(USER_DATA_DIR, "config.json"), JSON.stringify({ 保留截屏窗口: true, mac首次引导已完成: true }));
 
 function makeSamplePng(w, h) {
     const buf = Buffer.alloc(w * h * 4);

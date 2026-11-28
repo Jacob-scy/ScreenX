@@ -462,3 +462,121 @@ html[data-platform="darwin"] .b_tab.tab_focus {
     box-shadow: inset 0 0 0 1px
         color-mix(in srgb, var(--accent-color) 30%, transparent);
 }
+
+/* macOS 首次启动轻量引导弹窗（严格隔离在 html[data-platform="darwin"]） */
+html[data-platform="darwin"] #mac_onboarding_overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(8px);
+}
+
+html[data-platform="darwin"] #mac_onboarding_card {
+    width: 100%;
+    max-width: 440px;
+    padding: 20px;
+    gap: 14px;
+    border-radius: 14px;
+    background: var(--mac-surface);
+    border: 0.5px solid var(--border-color);
+    box-shadow: var(--shadow);
+}
+
+html[data-platform="darwin"] .mac_onb_header {
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+html[data-platform="darwin"] .mac_onb_title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--font-color);
+}
+
+html[data-platform="darwin"] .mac_onb_sub {
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--font-color-l);
+}
+
+html[data-platform="darwin"] .mac_onb_close {
+    width: 26px !important;
+    height: 26px !important;
+    border-radius: 6px !important;
+    background: transparent !important;
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+html[data-platform="darwin"] .mac_onb_section {
+    gap: 6px;
+}
+
+html[data-platform="darwin"] .mac_onb_sec_title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--font-color-l);
+}
+
+html[data-platform="darwin"] .mac_onb_list {
+    border-radius: 10px;
+    background: var(--bg);
+    border: 0.5px solid var(--border-color);
+    overflow: hidden;
+}
+
+html[data-platform="darwin"] .mac_onb_row {
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 13px;
+    border-bottom: 0.5px solid var(--border-color);
+}
+
+html[data-platform="darwin"] .mac_onb_row:last-child {
+    border-bottom: none;
+}
+
+html[data-platform="darwin"] .mac_perm_ok {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--mac-success);
+}
+
+html[data-platform="darwin"] .mac_perm_warn {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: #ff9500;
+}
+
+html[data-platform="darwin"] .mac_onb_link_btn {
+    height: 24px !important;
+    padding: 0 10px !important;
+    font-size: 12px !important;
+    border-radius: 6px !important;
+}
+
+html[data-platform="darwin"] .mac_onb_footer {
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+html[data-platform="darwin"] .mac_onb_primary {
+    background: var(--accent-color) !important;
+    color: #ffffff !important;
+    outline: none !important;
+    font-weight: 500;
+    padding-inline: 16px !important;
+}
+
+html[data-platform="darwin"] .mac_onb_primary:hover {
+    filter: brightness(1.06);
+}
