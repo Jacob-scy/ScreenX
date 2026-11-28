@@ -1,4 +1,5 @@
 const fs = require("node:fs") as typeof import("fs");
+const path = require("node:path") as typeof import("path");
 
 import { xget, xset } from "./parse";
 
@@ -56,7 +57,15 @@ class Store {
         this.defaultData = defaultData as unknown as data;
     }
 
+    private ensureConfigDir() {
+        const dir = path.dirname(this.configPath);
+        if (dir && !fs.existsSync(dir)) {
+            fs.mkdirSync(dir, { recursive: true });
+        }
+    }
+
     private init() {
+        this.ensureConfigDir();
         fs.writeFileSync(this.configPath, "{}");
         this.data = {};
     }
@@ -74,6 +83,7 @@ class Store {
 
     private setStore(data: data) {
         this.data = data;
+        this.ensureConfigDir();
         fs.writeFileSync(this.configPath, JSON.stringify(data, null, 2));
     }
 

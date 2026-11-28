@@ -3268,31 +3268,32 @@ function versionTrans() {
         }
     }
     if (versionCompare(version, "14.6.4") <= 0) {
-        const ocr = store.get("离线OCR") as unknown as [
-            string,
-            string,
-            string,
-            string,
-        ][];
-        const newOcr: {
-            id: string;
-            name: string;
-            detPath: string;
-            recPath: string;
-            dicPath: string;
-            scripts: string[];
-        }[] = [];
-        for (const i of ocr) {
-            newOcr.push({
-                id: i[0] === "默认" ? "0" : i[0],
-                name: i[0],
-                detPath: i[1],
-                recPath: i[2],
-                dicPath: i[3],
-                scripts: [],
-            });
+        const ocr = store.get("离线OCR") as unknown;
+        if (Array.isArray(ocr) && ocr.some((i) => Array.isArray(i))) {
+            const newOcr: {
+                id: string;
+                name: string;
+                detPath: string;
+                recPath: string;
+                dicPath: string;
+                scripts: string[];
+            }[] = [];
+            for (const i of ocr) {
+                if (Array.isArray(i)) {
+                    newOcr.push({
+                        id: i[0] === "默认" ? "0" : i[0],
+                        name: i[0],
+                        detPath: i[1],
+                        recPath: i[2],
+                        dicPath: i[3],
+                        scripts: [],
+                    });
+                } else if (i && typeof i === "object") {
+                    newOcr.push(i as (typeof newOcr)[number]);
+                }
+            }
+            store.set("离线OCR", newOcr);
         }
-        store.set("离线OCR", newOcr);
         if (store.get("OCR.类型") === "默认") {
             store.set("OCR.类型", "0");
         }
