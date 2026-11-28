@@ -21,6 +21,7 @@ import {
     Canvas,
     Circle,
     type CircleProps,
+    Ellipse,
     FabricImage,
     type FabricObject,
     IText,
@@ -383,13 +384,21 @@ async function setScreen(i: (typeof allScreens)[0]) {
     mainCanvas.width = clipCanvas.width = drawCanvas.width = w;
     mainCanvas.height = clipCanvas.height = drawCanvas.height = h;
     toCanvas(mainCanvas, img);
-    finalRect = [0, 0, mainCanvas.width, mainCanvas.height];
-    if (记忆框选)
-        if (记忆框选值?.[i.id]?.[2]) {
-            finalRect = 记忆框选值[i.id];
-            rectSelect = true;
-            finalRectFix();
-        } // 记忆框选边不为0时
+    if (process.platform === "darwin" && !记忆框选) {
+        finalRect = [0, 0, 0, 0];
+        macSelectionReady = false;
+        macHoverWindowRect = null;
+        rectSelect = false;
+    } else {
+        finalRect = [0, 0, mainCanvas.width, mainCanvas.height];
+        if (记忆框选)
+            if (记忆框选值?.[i.id]?.[2]) {
+                finalRect = 记忆框选值[i.id];
+                rectSelect = true;
+                macSelectionReady = true;
+                finalRectFix();
+            } // 记忆框选边不为0时
+    }
     drawClipRect();
     nowScreenId = i.id;
 
@@ -466,6 +475,14 @@ function getWin() {
         const y = Math.max(win.rect.y, 0);
         const w = Math.min(win.rect.w, mainCanvas.width - x);
         const h = Math.min(win.rect.h, mainCanvas.height - y);
+        if (process.platform === "darwin") {
+            // 过滤掉 macOS 全屏桌面/Dock 背景层与过小的系统菜单条，避免悬停吸附被误触发
+            if (w < 40 || h < 40) continue;
+            if (w >= mainCanvas.width * 0.98 && h >= mainCanvas.height * 0.98) {
+                continue;
+            }
+            if (y === 0 && h <= 40 * ratio) continue;
+        }
         edgeRect.push({
             x: x,
             y: y,
@@ -511,7 +528,7 @@ function backHotkeyScope() {
 function setDefaultAction(act: setting["框选后默认操作"] | undefined) {
     if (!act) return;
     autoDo = act;
-    if (autoDo !== "no") {
+    if (autoDo !== "no" && toolsX[autoDo]) {
         toolsX[autoDo].el.el.style.backgroundColor = "var(--accent-soft)";
         toolsX[autoDo].el.el.style.boxShadow =
             "inset 0 0 0 1px color-mix(in srgb, var(--accent-color) 40%, transparent)";
@@ -835,6 +852,7 @@ async function stopLong() {
             i.style.display = "";
         }
         if (mainCanvas.width > 0 && mainCanvas.height > 0) {
+            macSelectionReady = true;
             const fit = computeMacLongFinishView(
                 mainCanvas.width,
                 mainCanvas.height,
@@ -1168,6 +1186,21 @@ async function runCopy() {
     console.log("[SCREENSHOT_COPY] Triggered");
     const c = getClipPhoto();
     console.log(`[SCREENSHOT_RESULT] width=${c.width} height=${c.height}`);
+    if (process.platform === "darwin") {
+        try {
+            const { clipboard: eClipboard, nativeImage } =
+                require("electron") as typeof import("electron");
+            const img = nativeImage.createFromDataURL(c.toDataURL("image/png"));
+            eClipboard.writeImage(img);
+            console.log(
+                "[SCREENSHOT_COMPLETE] Successfully written to clipboard",
+            );
+        } catch (err) {
+            console.error("[SCREENSHOT_COPY_ERR]", err);
+        }
+        toolsX.close.f();
+        return;
+    }
     const blob = await getBlob(c, "image/png");
     if (blob) {
         await writeImage(blob);
@@ -1547,9 +1580,31 @@ function clipEnd(e: MouseEvent) {
         } else {
             finalRect = r;
         }
+        if (process.platform === "darwin") {
+            if (!moved && macHoverWindowRect) {
+                finalRect = [...macHoverWindowRect] as rect;
+                rectSelect = true;
+            } else if (finalRect[2] < 4 || finalRect[3] < 4) {
+                // 单击空白未拖拽且无吸附窗口时保持等待框选状态
+                finalRect = [0, 0, 0, 0];
+                macSelectionReady = false;
+                rectSelect = false;
+            }
+            if (finalRect[2] >= 4 && finalRect[3] >= 4) {
+                macSelectionReady = true;
+                macHoverWindowRect = null;
+            }
+        }
     } else {
         freeSelect.push(p);
         finalRect = pointsOutRect(freeSelect);
+        if (
+            process.platform === "darwin" &&
+            finalRect[2] >= 4 &&
+            finalRect[3] >= 4
+        ) {
+            macSelectionReady = true;
+        }
     }
     console.log(
         `[SCREENSHOT_MOUSE_UP] client=[${e.clientX},${e.clientY}] physical=[${p.x},${p.y}]`,
@@ -1575,6 +1630,22 @@ function drawClipRect() {
     clipCtx.fillStyle = 遮罩颜色;
 
     clipCtx.fillRect(0, 0, cw, ch);
+    if (process.platform === "darwin" && (width <= 0 || height <= 0)) {
+        if (macHoverWindowRect && !selecting) {
+            const [hx, hy, hw, hh] = macHoverWindowRect;
+            clipCtx.clearRect(hx, hy, hw, hh);
+            clipCtx.strokeStyle = "#007aff";
+            clipCtx.lineWidth = Math.max(2, 2 * ratio);
+            clipCtx.strokeRect(hx + 1, hy + 1, hw - 2, hh - 2);
+            whBar(macHoverWindowRect);
+        } else {
+            whEl.style({ display: "none" });
+        }
+        return;
+    }
+    if (process.platform === "darwin") {
+        whEl.style({ display: "" });
+    }
     clipCtx.clearRect(x, y, width, height);
 
     // Snipaste 风格选区：蓝色描边 + 白色外衬线
@@ -1664,6 +1735,22 @@ function inEdge(p: editor_position) {
         if (x0 < p.x && p.x < x1 && y0 < p.y && p.y < y1) {
             rectInRect.push([i.x, i.y, i.width, i.height]);
         }
+    }
+    if (process.platform === "darwin") {
+        if (!macSelectionReady && !selecting && rectInRect.length > 0) {
+            // 选取包含光标且面积最小的窗口矩形作为悬停吸附目标
+            rectInRect.sort((a, b) => a[2] * a[3] - b[2] * b[3]);
+            macHoverWindowRect = rectInRect[0];
+            cleanCanvas();
+            drawClipRect();
+        } else if (!macSelectionReady && !selecting) {
+            if (macHoverWindowRect) {
+                macHoverWindowRect = null;
+                cleanCanvas();
+                drawClipRect();
+            }
+        }
+        return;
     }
     clipCtx.strokeStyle = "#000";
     clipCtx.lineWidth = 1;
@@ -2124,6 +2211,9 @@ function followBar(op?: { x: number; y: number }) {
     }
     drawBar.style.opacity = toolBar.style.opacity = "1";
     trackLocation();
+    if (process.platform === "darwin") {
+        positionMacClipToolbar();
+    }
 }
 
 // 修复final_rect负数
@@ -2522,6 +2612,9 @@ function setEditType<T extends keyof EditType>(
         mainType === "draw" ||
             (mainType === "shape" && strokeShapes.includes(type)),
     );
+    if (process.platform === "darwin") {
+        updateMacClipToolbarActive();
+    }
 }
 
 function showSideBarItem(index: number) {
@@ -2570,11 +2663,20 @@ function showBars(b: boolean) {
             i.style.opacity = "0";
         }
     }
+    if (process.platform === "darwin") {
+        setMacToolbarVisible(b && macSelectionReady && !longRunning);
+    }
 }
 function pencilElClick() {
     fabricCanvas.freeDrawingBrush = new PencilBrush(fabricCanvas);
-    fabricCanvas.freeDrawingBrush.color = getShapePro("free").sc;
-    fabricCanvas.freeDrawingBrush.width = getShapePro("free").sw;
+    fabricCanvas.freeDrawingBrush.color =
+        process.platform === "darwin"
+            ? macActiveStrokeColor
+            : getShapePro("free").sc;
+    fabricCanvas.freeDrawingBrush.width =
+        process.platform === "darwin"
+            ? Math.max(2, Math.round(macActiveStrokeWidth * ratio))
+            : getShapePro("free").sw;
 
     freeShadow();
 }
@@ -2649,39 +2751,82 @@ function draw(
     y1: number,
     x2: number,
     y2: number,
+    shiftKey = false,
 ) {
     const pro = getShapePro(shape);
-    const [fillColor, strokeColor, strokeWidth] = [pro.fc, pro.sc, pro.sw];
+    const [fillColor, strokeColor, strokeWidth] =
+        process.platform === "darwin"
+            ? [
+                  macActiveFillColor,
+                  macActiveStrokeColor,
+                  Math.max(2, Math.round(macActiveStrokeWidth * ratio)),
+              ]
+            : [pro.fc, pro.sc, pro.sw];
     if (v === "move") {
         const obj = shapes.at(-1);
         if (obj) fabricCanvas.remove(obj);
         shapes.splice(shapes.length - 1, 1);
     }
-    const x = Math.min(x1, x2);
-    const y = Math.min(y1, y2);
-    const w = Math.abs(x1 - x2);
-    const h = Math.abs(y1 - y2);
+    let tx2 = x2;
+    let ty2 = y2;
+    if (process.platform === "darwin" && shiftKey) {
+        if (shape === "rect" || shape === "circle") {
+            const side = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+            tx2 = x1 + (x2 >= x1 ? side : -side);
+            ty2 = y1 + (y2 >= y1 ? side : -side);
+        } else if (shape === "line" || shape === "arrow") {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const dist = Math.hypot(dx, dy);
+            const snapped =
+                Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+            tx2 = x1 + Math.cos(snapped) * dist;
+            ty2 = y1 + Math.sin(snapped) * dist;
+        }
+    }
+    const x = Math.min(x1, tx2);
+    const y = Math.min(y1, ty2);
+    const w = Math.abs(x1 - tx2);
+    const h = Math.abs(y1 - ty2);
     let shapeX: FabricObject | null = null;
     if (shape === "line") {
-        shapeX = new Line([x1, y1, x2, y2], {
+        shapeX = new Line([x1, y1, tx2, ty2], {
             stroke: strokeColor,
+            strokeWidth:
+                process.platform === "darwin" ? strokeWidth : undefined,
             originX: "left",
             originY: "top",
             形状: "line",
         });
     } else if (shape === "circle") {
-        shapeX = new Circle({
-            radius: Math.max(w, h) / 2,
-            left: x,
-            top: y,
-            originX: "left",
-            originY: "top",
-            fill: fillColor,
-            stroke: strokeColor,
-            strokeWidth: strokeWidth,
-            canChangeFill: true,
-            形状: "circle",
-        });
+        if (process.platform === "darwin") {
+            shapeX = new Ellipse({
+                rx: Math.max(1, w / 2),
+                ry: Math.max(1, h / 2),
+                left: x,
+                top: y,
+                originX: "left",
+                originY: "top",
+                fill: fillColor,
+                stroke: strokeColor,
+                strokeWidth: strokeWidth,
+                canChangeFill: true,
+                形状: "circle",
+            });
+        } else {
+            shapeX = new Circle({
+                radius: Math.max(w, h) / 2,
+                left: x,
+                top: y,
+                originX: "left",
+                originY: "top",
+                fill: fillColor,
+                stroke: strokeColor,
+                strokeWidth: strokeWidth,
+                canChangeFill: true,
+                形状: "circle",
+            });
+        }
     } else if (shape === "rect") {
         shapeX = new Rect({
             left: x,
@@ -2702,12 +2847,20 @@ function draw(
             top: y,
             originX: "left",
             originY: "top",
+            fill: process.platform === "darwin" ? strokeColor : undefined,
+            fontSize:
+                process.platform === "darwin"
+                    ? Math.round(20 * ratio)
+                    : undefined,
             canChangeFill: true,
             形状: "text",
-            fontFamily: 字体.主要字体,
+            fontFamily:
+                process.platform === "darwin"
+                    ? "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif"
+                    : 字体.主要字体,
         });
     } else if (shape === "arrow") {
-        shapeX = new arrow([x1, y1, x2, y2], {
+        shapeX = new arrow([x1, y1, tx2, ty2], {
             stroke: strokeColor,
             strokeWidth: strokeWidth,
             形状: "arrow",
@@ -2769,12 +2922,34 @@ function drawPoly(shape: EditType["shape"]) {
 }
 
 function drawNumber() {
+    const p = polyOP.at(-1);
+    if (!p) return;
+    if (process.platform === "darwin") {
+        const txt = new xnumber({
+            left: p.x,
+            top: p.y,
+            fontSize: Math.round(16 * ratio),
+            radius: Math.round(14 * ratio),
+            originX: "center",
+            originY: "center",
+            fill: macActiveStrokeColor,
+            stroke: "#ffffff",
+            strokeWidth: Math.max(2, Math.round(1.5 * ratio)),
+            canChangeFill: true,
+            text: String(drawNumberN),
+            形状: "number",
+        });
+        shapes.push(txt);
+        fabricCanvas.add(txt);
+        fabricCanvas.setActiveObject(txt);
+        drawNumberN++;
+        hisPush();
+        return;
+    }
     const nowShape = shapes.at(-1);
     if (!nowShape) return;
     // @ts-ignore
     drawNumberN = Number(nowShape.text) + 1 || drawNumberN;
-    const p = polyOP.at(-1);
-    if (!p) return;
 
     const txt = new xnumber({
         left: p.x,
@@ -3754,6 +3929,256 @@ const hotkeyTipX: { name: string; hotkey: hotkeyTip }[] = [
 
 let autoDo = store.get("框选后默认操作");
 
+let macSelectionReady = false;
+let macHoverWindowRect: rect | null = null;
+let macActiveStrokeColor = "#ff3b30";
+const macActiveFillColor = "#0000";
+let macActiveStrokeWidth = 3;
+let macToolbarEl: ElType<HTMLElement> | null = null;
+let macColorPopoverEl: ElType<HTMLElement> | null = null;
+let macHintEl: ElType<HTMLElement> | null = null;
+let macColorDotEl: ElType<HTMLElement> | null = null;
+const macToolBtnMap = new Map<string, ElType<HTMLElement>>();
+
+function setMacToolbarVisible(visible: boolean) {
+    if (!macToolbarEl) return;
+    if (visible) {
+        macToolbarEl.el.classList.add("mac_toolbar_show");
+        macHintEl?.el.classList.remove("mac_hint_show");
+        positionMacClipToolbar();
+    } else {
+        macToolbarEl.el.classList.remove("mac_toolbar_show");
+        macColorPopoverEl?.el.classList.remove("mac_popover_show");
+    }
+}
+
+function positionMacClipToolbar() {
+    if (
+        !macToolbarEl ||
+        !macSelectionReady ||
+        finalRect[2] <= 0 ||
+        finalRect[3] <= 0
+    ) {
+        return;
+    }
+    const zx = (finalRect[0] + editorP.x) * editorP.zoom;
+    const zy = (finalRect[1] + editorP.y) * editorP.zoom;
+    const zw = finalRect[2] * editorP.zoom;
+    const zh = finalRect[3] * editorP.zoom;
+    const tbW = macToolbarEl.el.offsetWidth || 620;
+    const tbH = macToolbarEl.el.offsetHeight || 42;
+    const gap = 10;
+    const margin = 12;
+
+    let left = Math.round(zx + zw - tbW);
+    if (left < margin) {
+        left = Math.round(zx + zw / 2 - tbW / 2);
+    }
+    left = Math.max(margin, Math.min(window.innerWidth - tbW - margin, left));
+
+    let top = Math.round(zy + zh + gap);
+    if (top + tbH + margin > window.innerHeight) {
+        top = Math.round(zy - tbH - gap);
+    }
+    if (top < margin) {
+        top = Math.max(margin, window.innerHeight - tbH - margin - 8);
+    }
+    macToolbarEl.style({ left: `${left}px`, top: `${top}px` });
+
+    if (macColorPopoverEl) {
+        const popW = macColorPopoverEl.el.offsetWidth || 260;
+        const popH = macColorPopoverEl.el.offsetHeight || 40;
+        const popLeft = Math.max(
+            margin,
+            Math.min(window.innerWidth - popW - margin, left),
+        );
+        const popTop =
+            top + tbH + 8 + popH <= window.innerHeight - margin
+                ? top + tbH + 8
+                : Math.max(margin, top - popH - 8);
+        macColorPopoverEl.style({ left: `${popLeft}px`, top: `${popTop}px` });
+    }
+}
+
+function updateMacClipToolbarActive() {
+    let activeKey = "";
+    if (nowType === "shape" && shape) {
+        activeKey = `shape:${shape}`;
+    } else if (nowType === "draw" && fabricCanvas.isDrawingMode) {
+        activeKey = `draw:${mode}`;
+    } else if (nowType === "filter" && newFilterSelecting && willFilter) {
+        activeKey = `filter:${willFilter}`;
+    }
+    for (const [k, btn] of macToolBtnMap.entries()) {
+        btn.el.classList.toggle("mac_tool_active", k === activeKey);
+    }
+    if (macColorDotEl) {
+        macColorDotEl.style({ backgroundColor: macActiveStrokeColor });
+    }
+}
+
+function runMacPostCaptureAction() {
+    const action = store.get("截图后行为") || "copy";
+    if (action === "editor") {
+        runOcr();
+    } else if (action === "ding") {
+        runDing();
+    } else {
+        void runCopy();
+    }
+}
+
+function initMacClipToolbar() {
+    if (process.platform !== "darwin" || macToolbarEl) return;
+
+    macHintEl = view()
+        .attr({ id: "mac_clip_hint" })
+        .add(t("拖拽框选区域，或单击吸附窗口"))
+        .addInto();
+
+    macToolbarEl = view("x").attr({ id: "mac_clip_toolbar" }).addInto();
+
+    const makeBtn = (
+        key: string,
+        icon: IconType,
+        title: string,
+        onClick: () => void,
+        extraClass?: string,
+    ) => {
+        const b = button(image(getImgUrl(`${icon}.svg`), "icon").class("icon"))
+            .attr({ id: `mac_tool_${key.replace(":", "_")}`, title })
+            .class("mac_tool_btn");
+        if (extraClass) b.class(extraClass);
+        b.on("click", (e) => {
+            e.stopPropagation();
+            onClick();
+        });
+        macToolBtnMap.set(key, b);
+        return b;
+    };
+
+    const toggleEdit = <T extends keyof EditType>(
+        mainT: T,
+        subT: EditType[T],
+        key: string,
+    ) => {
+        if (macToolBtnMap.get(key)?.el.classList.contains("mac_tool_active")) {
+            setEditType("select", "rect");
+        } else {
+            setEditType(mainT, subT);
+        }
+    };
+
+    const sep = () => view().class("mac_tool_sep");
+
+    macColorDotEl = view().class("mac_color_dot").style({
+        backgroundColor: macActiveStrokeColor,
+    });
+    const colorBtn = button(macColorDotEl)
+        .attr({ id: "mac_tool_color", title: t("颜色与粗细") })
+        .class("mac_tool_btn")
+        .on("click", (e) => {
+            e.stopPropagation();
+            macColorPopoverEl?.el.classList.toggle("mac_popover_show");
+            positionMacClipToolbar();
+        });
+
+    macToolbarEl.add([
+        makeBtn("shape:rect", "rect", t("矩形"), () =>
+            toggleEdit("shape", "rect", "shape:rect"),
+        ),
+        makeBtn("shape:circle", "circle", t("椭圆"), () =>
+            toggleEdit("shape", "circle", "shape:circle"),
+        ),
+        makeBtn("shape:arrow", "arrow", t("箭头"), () =>
+            toggleEdit("shape", "arrow", "shape:arrow"),
+        ),
+        makeBtn("shape:line", "line", t("直线"), () =>
+            toggleEdit("shape", "line", "shape:line"),
+        ),
+        makeBtn("draw:free", "draw", t("画笔"), () =>
+            toggleEdit("draw", "free", "draw:free"),
+        ),
+        makeBtn("shape:text", "text", t("文字"), () =>
+            toggleEdit("shape", "text", "shape:text"),
+        ),
+        makeBtn("shape:number", "number", t("序号"), () =>
+            toggleEdit("shape", "number", "shape:number"),
+        ),
+        makeBtn("filter:pixelate", "pixelate", t("马赛克"), () =>
+            toggleEdit("filter", "pixelate", "filter:pixelate"),
+        ),
+        makeBtn("filter:blur", "blur", t("模糊"), () =>
+            toggleEdit("filter", "blur", "filter:blur"),
+        ),
+        colorBtn,
+        sep(),
+        makeBtn("op:undo", "left", `${t("撤销")} (⌘Z)`, () => undo(true)),
+        makeBtn("op:redo", "right", `${t("重做")} (⇧⌘Z)`, () => undo(false)),
+        sep(),
+        makeBtn("act:ding", "ding", t("贴图"), () => runDing()),
+        makeBtn("act:ocr", "ocr", t("文字识别"), () => runOcr()),
+        makeBtn("act:long", "long_clip", t("长截图"), () => startLong()),
+        makeBtn("act:save", "save", `${t("保存")} (⌘S)`, () => runSave()),
+        makeBtn(
+            "act:copy",
+            "copy",
+            `${t("复制")} (Enter / ⌘C)`,
+            () => void runCopy(),
+            "mac_tool_primary",
+        ),
+        makeBtn("act:close", "close", `${t("关闭")} (Esc)`, () => closeWin()),
+    ]);
+
+    // 颜色与线宽轻量浮层
+    macColorPopoverEl = view("x").attr({ id: "mac_color_popover" }).addInto();
+    const palette = [
+        "#ff3b30",
+        "#ff9500",
+        "#ffcc00",
+        "#34c759",
+        "#007aff",
+        "#ffffff",
+        "#1d1d1f",
+    ];
+    for (const hex of palette) {
+        const swatch = button()
+            .class("mac_color_swatch")
+            .style({ backgroundColor: hex })
+            .on("click", (e) => {
+                e.stopPropagation();
+                macActiveStrokeColor = hex;
+                setFObjectV(null, hex, null);
+                if (fabricCanvas.freeDrawingBrush) {
+                    fabricCanvas.freeDrawingBrush.color = hex;
+                }
+                updateMacClipToolbarActive();
+            });
+        macColorPopoverEl.add(swatch);
+    }
+    macColorPopoverEl.add(sep());
+    for (const [label, sw] of [
+        ["S", 2],
+        ["M", 4],
+        ["L", 7],
+    ] as const) {
+        const swBtn = button(label)
+            .class("mac_stroke_btn")
+            .on("click", (e) => {
+                e.stopPropagation();
+                macActiveStrokeWidth = sw;
+                const physSw = Math.max(2, Math.round(sw * ratio));
+                setFObjectV(null, null, physSw);
+                if (fabricCanvas.freeDrawingBrush) {
+                    fabricCanvas.freeDrawingBrush.width = physSw;
+                }
+            });
+        macColorPopoverEl.add(swBtn);
+    }
+}
+
+initMacClipToolbar();
+
 let lastLong = 0;
 
 let uIOhook: typeof import("uiohook-napi")["uIOhook"] | null;
@@ -3981,10 +4406,90 @@ if (process.platform === "darwin") {
     window.addEventListener(
         "keydown",
         (e) => {
+            const target = e.target as HTMLElement | null;
+            const isInput =
+                target?.isContentEditable ||
+                target?.tagName === "INPUT" ||
+                target?.tagName === "TEXTAREA" ||
+                target?.tagName === "SELECT";
+            const activeObj = fabricCanvas?.getActiveObject();
+            const isEditingText = Boolean(
+                activeObj &&
+                    "isEditing" in activeObj &&
+                    (activeObj as IText).isEditing,
+            );
+
             if (longRunning && (e.key === "Escape" || e.key === "Enter")) {
                 e.preventDefault();
                 e.stopImmediatePropagation();
                 void stopLong();
+                return;
+            }
+            if (isEditingText) {
+                if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    (activeObj as IText).exitEditing();
+                    fabricCanvas.discardActiveObject();
+                    fabricCanvas.requestRenderAll();
+                }
+                return;
+            }
+            if (isInput) return;
+
+            if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                void closeWin();
+                return;
+            }
+            if (e.metaKey && !e.ctrlKey && !e.altKey) {
+                const k = e.key.toLowerCase();
+                if (k === "z") {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    undo(!e.shiftKey);
+                    return;
+                }
+                if (k === "c" && macSelectionReady) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    void runCopy();
+                    return;
+                }
+                if (k === "s" && macSelectionReady) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    runSave();
+                    return;
+                }
+            }
+            if (e.key === "Enter" && macSelectionReady && !longRunning) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                runMacPostCaptureAction();
+                return;
+            }
+            if (
+                macSelectionReady &&
+                !longRunning &&
+                ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
+                    e.key,
+                )
+            ) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                const step =
+                    (e.shiftKey ? 10 : 1) * Math.max(1, Math.round(ratio));
+                if (e.key === "ArrowUp") finalRect[1] -= step;
+                if (e.key === "ArrowDown") finalRect[1] += step;
+                if (e.key === "ArrowLeft") finalRect[0] -= step;
+                if (e.key === "ArrowRight") finalRect[0] += step;
+                finalRectFix();
+                cleanCanvas();
+                drawClipRect();
+                positionMacClipToolbar();
+                hisPush();
             }
         },
         true,
@@ -4144,8 +4649,17 @@ renderOn(
         getWin();
 
         drawClipRect();
+        if (process.platform === "darwin") {
+            setMacToolbarVisible(macSelectionReady && !longRunning);
+            if (!macSelectionReady) {
+                macHintEl?.el.classList.add("mac_hint_show");
+            }
+            updateMacClipToolbarActive();
+        }
         setTimeout(() => {
-            whBar(finalRect);
+            if (process.platform !== "darwin" || macSelectionReady) {
+                whBar(finalRect);
+            }
         }, 0);
         rightKey = false;
         changeRightBar(false);
@@ -4656,9 +5170,18 @@ document.onmousemove = (e) => {
 
             const isDrawBar = drawBar.contains(e.target as HTMLElement);
             const isToolBar = toolBar.contains(e.target as HTMLElement);
+            const isMacHide =
+                process.platform === "darwin" &&
+                (macSelectionReady ||
+                    Boolean(
+                        macToolbarEl?.el.contains(e.target as HTMLElement),
+                    ) ||
+                    Boolean(
+                        macColorPopoverEl?.el.contains(e.target as HTMLElement),
+                    ));
             mouseBarEl.el.classList.toggle(
                 "mouse_bar_hide",
-                isDrawBar || isToolBar,
+                isDrawBar || isToolBar || isMacHide,
             );
 
             // 画板栏移动
@@ -4864,6 +5387,7 @@ fabricCanvas.on("mouse:move", (options) => {
                     drawOP[1],
                     options.viewportPoint.x,
                     options.viewportPoint.y,
+                    Boolean((options.e as MouseEvent | undefined)?.shiftKey),
                 );
         }
     }
@@ -4873,7 +5397,17 @@ fabricCanvas.on("mouse:up", (options) => {
         drawingShape = false;
         if (shape !== "") {
             const obj = shapes.at(-1);
-            if (obj) fabricCanvas.setActiveObject(obj);
+            if (obj) {
+                fabricCanvas.setActiveObject(obj);
+                if (
+                    process.platform === "darwin" &&
+                    shape === "text" &&
+                    obj instanceof IText
+                ) {
+                    obj.enterEditing();
+                    obj.selectAll();
+                }
+            }
             hisPush();
         }
     }

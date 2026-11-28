@@ -212,6 +212,7 @@ const defaultSetting: setting = {
         剪贴板贴图: { key: "" },
     },
     点击托盘自动截图: process.platform !== "linux",
+    截图后行为: "copy",
     全局工具快捷键: {
         close: "",
         ocr: "",

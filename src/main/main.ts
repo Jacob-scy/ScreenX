@@ -2832,7 +2832,7 @@ const defaultSetting: setting = {
     },
     工具快捷键: {
         close: "Escape",
-        ocr: "Enter",
+        ocr: isMac ? "" : "Enter",
         open: "",
         ding: "",
         long: "",
@@ -3044,6 +3044,7 @@ const defaultSetting: setting = {
     },
     保存名称: { 前缀: "Screenshot-", 时间: "YYYY-MM-DD-HH-mm-ss-S", 后缀: "" },
     框选后默认操作: "no",
+    截图后行为: "copy",
     快速截屏: { 模式: "clip", 路径: "" },
     引擎: {
         记忆: {

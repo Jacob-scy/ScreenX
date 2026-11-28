@@ -5,6 +5,9 @@ import type { RawIconType } from "../../iconTypes";
 function initStyle(
     store: typeof import("../../../lib/store/renderStore")["default"],
 ) {
+    if (typeof process !== "undefined" && process.platform === "darwin") {
+        document.documentElement.dataset.platform = "darwin";
+    }
     if (!store.get("dev")) addStyle({ "[data-dev]": { display: "none" } });
     function setCSSVar(name: string, value: string) {
         if (value) document.documentElement.style.setProperty(name, value);

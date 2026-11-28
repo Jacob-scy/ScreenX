@@ -1,5 +1,9 @@
 import { ele, initDKH, p, view } from "dkh-ui";
 
+if (typeof process !== "undefined" && process.platform === "darwin") {
+    document.documentElement.dataset.platform = "darwin";
+}
+
 initDKH({ pureStyle: true });
 
 const pEl = view("y")
