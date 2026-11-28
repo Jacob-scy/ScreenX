@@ -2261,6 +2261,12 @@ async function createMainWindow(op: MainWinType) {
         height: h,
         minWidth: 400,
         ...baseWinConfig(),
+        ...(isMac
+            ? {
+                  vibrancy: "under-window" as const,
+                  visualEffectState: "followWindow" as const,
+              }
+            : {}),
         titleBarStyle: "hidden",
         titleBarOverlay: {
             color: bg,
@@ -2388,6 +2394,12 @@ async function createSettingWindow() {
         width: 900,
         height: 700,
         ...baseWinConfig(),
+        ...(isMac
+            ? {
+                  vibrancy: "under-window" as const,
+                  visualEffectState: "followWindow" as const,
+              }
+            : {}),
     });
 
     rendererPath(settingWindow, "setting.html");

@@ -27,6 +27,37 @@ import { defaultOcrId, loadOCR } from "../ocr/ocr";
 
 initStyle(store);
 
+if (process.platform === "darwin") {
+    addStyle({
+        'html[data-platform="darwin"] #tool_bar_c': {
+            background: "var(--bar-bg)",
+            border: "0.5px solid var(--border-color)",
+            borderRadius: "10px",
+            boxShadow: "var(--shadow)",
+            backdropFilter: "var(--blur)",
+            padding: "4px 6px",
+            gap: "4px",
+        },
+        'html[data-platform="darwin"] #tool_bar_c button': {
+            width: "28px",
+            height: "28px",
+            borderRadius: "6px",
+            outline: "none",
+            boxShadow: "none",
+            background: "transparent",
+        },
+        'html[data-platform="darwin"] #tool_bar_c button:hover': {
+            background: "var(--bar-hover-color)",
+        },
+        'html[data-platform="darwin"] #tool_bar_c .icon': {
+            width: "16px",
+            height: "16px",
+            maxWidth: "16px",
+            maxHeight: "16px",
+        },
+    });
+}
+
 setTitle(t("贴图"));
 
 let lo: import("esearch-ocr").initType;

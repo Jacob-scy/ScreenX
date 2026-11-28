@@ -305,3 +305,134 @@ input[type="checkbox"]:checked {
         background: linear-gradient(315deg, #191919, #000);
     }
 }
+
+/* macOS 原生视觉体系（严格隔离在 html[data-platform="darwin"]，详见 docs/MACOS_UI_SPEC.md） */
+html[data-platform="darwin"] {
+    --main-font: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+        "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
+    --monospace: "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Mono",
+        monospace;
+    --bg: #f5f5f7;
+    --bar-bg0: #f6f6f8;
+    --bar-bg: rgba(246, 246, 248, 0.84);
+    --mac-surface: #ffffff;
+    --mac-sidebar-bg: rgba(236, 236, 240, 0.76);
+    --font-color: #1d1d1f;
+    --font-color-emphasis: #1d1d1f;
+    --font-color-l: #6e6e73;
+    --font-color-ll: #8e8e93;
+    --emphasis-color: #e5e5ea;
+    --border-color: rgba(0, 0, 0, 0.1);
+    --hover-color: rgba(0, 0, 0, 0.06);
+    --bar-hover-color: rgba(0, 0, 0, 0.07);
+    --accent-color: #007aff;
+    --accent-soft: rgba(0, 122, 255, 0.14);
+    --mac-danger: #ff3b30;
+    --mac-success: #34c759;
+    --border-radius: 7px;
+    --border-radius-lg: 12px;
+    --transition: 0.16s cubic-bezier(0.25, 1, 0.5, 1);
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+    --mac-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    --blur: blur(22px) saturate(180%);
+    -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+    html[data-platform="darwin"] {
+        --bg: #1c1c1e !important;
+        --bar-bg0: #26262a !important;
+        --bar-bg: rgba(38, 38, 42, 0.84) !important;
+        --mac-surface: #262629;
+        --mac-sidebar-bg: rgba(30, 30, 33, 0.8);
+        --font-color: #f5f5f7 !important;
+        --font-color-emphasis: #f5f5f7 !important;
+        --font-color-l: #98989d;
+        --font-color-ll: #636366;
+        --emphasis-color: #3a3a3c !important;
+        --border-color: rgba(255, 255, 255, 0.12);
+        --hover-color: rgba(255, 255, 255, 0.1);
+        --bar-hover-color: rgba(255, 255, 255, 0.12);
+        --accent-color: #0a84ff;
+        --accent-soft: rgba(10, 132, 255, 0.22);
+        --mac-danger: #ff453a;
+        --mac-success: #30d158;
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.3);
+        --mac-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+    }
+}
+
+html[data-platform="darwin"] body {
+    font-family: var(--main-font);
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--font-color);
+    background-color: var(--bg);
+}
+
+html[data-platform="darwin"]
+    :not(.group)
+    > :where(button, input, select, textarea, .b-like) {
+    background-color: var(--mac-surface);
+    border-radius: var(--border-radius);
+    outline: 1px solid var(--border-color);
+    box-shadow: var(--shadow-sm);
+}
+
+html[data-platform="darwin"] body button:hover,
+html[data-platform="darwin"] body select:hover {
+    background-color: var(--hover-color);
+}
+
+html[data-platform="darwin"] body button:focus-visible,
+html[data-platform="darwin"] body input:focus-visible,
+html[data-platform="darwin"] body select:focus-visible {
+    outline: 2px solid var(--accent-color);
+    outline-offset: 0;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+html[data-platform="darwin"] input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    border-radius: 5px;
+    background-color: var(--mac-surface);
+    outline: 1px solid var(--border-color);
+}
+
+html[data-platform="darwin"] input[type="checkbox"]:checked {
+    background-color: var(--accent-color) !important;
+    outline-color: var(--accent-color);
+}
+
+html[data-platform="darwin"] kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-family: var(--monospace);
+    font-size: 11px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    background: var(--mac-surface);
+    color: var(--font-color);
+    border: 0.5px solid var(--border-color);
+    box-shadow: 0 1px 0 var(--border-color);
+}
+
+html[data-platform="darwin"] ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+
+html[data-platform="darwin"] ::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: rgba(128, 128, 134, 0.35);
+}
+
+html[data-platform="darwin"] ::-webkit-scrollbar-thumb:hover {
+    background: rgba(128, 128, 134, 0.55);
+}

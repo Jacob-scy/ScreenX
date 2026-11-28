@@ -377,3 +377,88 @@ select {
 .b_tab > button:hover {
     box-shadow: var(--shadow);
 }
+
+/* macOS 主编辑器视觉打磨（严格隔离在 html[data-platform="darwin"]） */
+html[data-platform="darwin"] body {
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+}
+
+html[data-platform="darwin"] nav {
+    max-width: calc(100% - env(titlebar-area-x, 78px) - var(--o-padding));
+    gap: 6px;
+    align-items: center;
+}
+
+html[data-platform="darwin"] nav > button {
+    border-radius: 7px;
+    background: transparent !important;
+    outline: none !important;
+    box-shadow: none !important;
+    transition: background-color 0.14s ease, transform 0.1s ease;
+}
+
+html[data-platform="darwin"] nav > button:hover {
+    background: var(--hover-color) !important;
+}
+
+html[data-platform="darwin"] nav > button:active {
+    transform: scale(0.94);
+}
+
+html[data-platform="darwin"] nav > button.hover_b {
+    background: var(--accent-soft) !important;
+    box-shadow: inset 0 0 0 1px
+        color-mix(in srgb, var(--accent-color) 35%, transparent) !important;
+}
+
+html[data-platform="darwin"] nav > button > .icon {
+    width: 18px !important;
+    height: 18px !important;
+    max-width: 18px;
+    max-height: 18px;
+}
+
+html[data-platform="darwin"] #text_out {
+    background: var(--mac-surface);
+    border-radius: 10px;
+    border: 0.5px solid var(--border-color);
+    box-shadow: var(--mac-card-shadow);
+}
+
+html[data-platform="darwin"] #line_num {
+    opacity: 0.4;
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-platform="darwin"] #bottoms {
+    height: 32px;
+    gap: 8px;
+    align-items: center;
+}
+
+html[data-platform="darwin"] #bottoms > * {
+    border-radius: 7px;
+}
+
+html[data-platform="darwin"] #bottoms .group {
+    background: var(--mac-surface);
+    outline: 0.5px solid var(--border-color);
+    box-shadow: var(--shadow-sm);
+}
+
+html[data-platform="darwin"] #bottoms button,
+html[data-platform="darwin"] #bottoms select {
+    font-size: 12.5px;
+    height: 30px;
+}
+
+html[data-platform="darwin"] .b_tab {
+    border-radius: 7px;
+    font-size: 12.5px;
+}
+
+html[data-platform="darwin"] .b_tab.tab_focus {
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px
+        color-mix(in srgb, var(--accent-color) 30%, transparent);
+}

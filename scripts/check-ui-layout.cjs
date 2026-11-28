@@ -67,7 +67,7 @@ const DOM_AUDIT_FN_SOURCE = `((opts) => {
 
     const overlaps = [];
     const containers = new Set();
-    const controls = Array.from(document.querySelectorAll("nav > *, #tool_bar > *, #draw_bar > *, #tool_bar_c > *, #menu > *, button, select, input:not([type='hidden']):not([type='file'])"))
+    const controls = Array.from(document.querySelectorAll("nav > *, #tool_bar > *, #draw_bar > *, #mac_clip_toolbar > *, #tool_bar_c > *, #menu > *, button, select, input:not([type='hidden']):not([type='file'])"))
         .filter(isVisible);
 
     for (const el of controls) {
