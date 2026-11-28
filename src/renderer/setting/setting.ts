@@ -66,6 +66,7 @@ import {
     jsKeyCodeDisplay,
     macKeyFomat,
 } from "../../../lib/key.js";
+import { normalizeMacAcceleratorFromKeyEvent } from "../../../lib/mac-capture-utils";
 
 import { githubMirrorList } from "../../../lib/github_mirror";
 import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
@@ -3295,6 +3296,32 @@ function hotkey() {
         .on("keydown", (e) => {
             if (!isFocus) return;
             e.preventDefault();
+            if (isMac) {
+                const normalized = normalizeMacAcceleratorFromKeyEvent({
+                    code: e.code,
+                    key: e.key,
+                    ctrlKey: e.ctrlKey,
+                    altKey: e.altKey,
+                    shiftKey: e.shiftKey,
+                    metaKey: e.metaKey,
+                });
+                if (!normalized) {
+                    const mods: string[] = [];
+                    if (e.ctrlKey) mods.push("Control");
+                    if (e.altKey) mods.push("Alt");
+                    if (e.shiftKey) mods.push("Shift");
+                    if (e.metaKey) mods.push("Command");
+                    if (mods.length > 0) cvalue(mods);
+                    return;
+                }
+                cvalue(normalized.split("+"));
+                typing = 0;
+                keyList.clear();
+                isFocus = false;
+                i.el.blur();
+                ev();
+                return;
+            }
             if (typing === 0) {
                 i.clear();
                 keyList.clear();
@@ -3309,7 +3336,7 @@ function hotkey() {
             cvalue(Array.from(keyList));
         })
         .on("keyup", (e) => {
-            if (isMac && !isFocus) return;
+            if (isMac) return;
             e.preventDefault();
             const key = jsKey2ele(macKeyFomat(e.key));
             if (!keyList.has(key)) {

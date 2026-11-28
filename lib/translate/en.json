@@ -848,5 +848,9 @@
     "3b824e": "In-Capture",
     "8a37ee": "Shortcut conflict; restored previous value",
     "2f343e": "Hide pinned images during capture",
-    "1f8272": "Hide pinned floating images before capturing the screen"
+    "1f8272": "Hide pinned floating images before capturing the screen",
+    "efbc02": "Screen Recording permission may be stale",
+    "243ea3": "Captured a blank or empty screen",
+    "0134d4": "Screen Recording permission may be invalid after reinstall. Remove ScreenX in System Settings, re-enable it, and restart the app.",
+    "20bbe7": "Continue Anyway"
 }

@@ -58,6 +58,7 @@ import {
     type MacWindowCandidate,
     computeMacOverlayBoundsCheck,
     decideMacWindowRestoreAction,
+    detectSuspectedBlankOrWallpaperFrame,
     pickMacTargetDisplay,
     selectMacWindowsToHide,
 } from "../../lib/mac-capture-utils";
@@ -1587,6 +1588,15 @@ async function captureMacDisplaysPhysicalBuffers(): Promise<Record<
     const shotData = await screenShots(displays);
     const buffers: Record<number, Uint8Array> = {};
 
+    let suspectedBlankDetail: {
+        reason: string;
+        stdDev: number;
+        edgeRatio: number;
+    } | null = null;
+    const nonSystemWinCount = shotData.window.filter(
+        (w) => w.rect.w >= 120 && w.rect.h >= 80,
+    ).length;
+
     for (const s of shotData.screen) {
         try {
             const captured = await s.capture();
@@ -1594,6 +1604,19 @@ async function captureMacDisplaysPhysicalBuffers(): Promise<Record<
             if (nImg && !nImg.isEmpty()) {
                 const sz = nImg.getSize();
                 if (sz.width > 0 && sz.height > 0) {
+                    const check = detectSuspectedBlankOrWallpaperFrame(
+                        nImg.toBitmap(),
+                        sz.width,
+                        sz.height,
+                        nonSystemWinCount,
+                    );
+                    if (check.suspected) {
+                        suspectedBlankDetail = {
+                            reason: check.reason,
+                            stdDev: check.stdDev,
+                            edgeRatio: check.edgeRatio,
+                        };
+                    }
                     buffers[s.id] = nImg.toPNG();
                 }
             }
@@ -1608,6 +1631,29 @@ async function captureMacDisplaysPhysicalBuffers(): Promise<Record<
         return null;
     }
 
+    if (suspectedBlankDetail) {
+        console.warn(
+            `[MAC_CAPTURE_STALE_TCC_SUSPECTED] reason=${suspectedBlankDetail.reason} stdDev=${suspectedBlankDetail.stdDev.toFixed(2)} edgeRatio=${suspectedBlankDetail.edgeRatio.toFixed(4)} nonSystemWinCount=${nonSystemWinCount}`,
+        );
+        const res = await dialog.showMessageBox({
+            type: "warning",
+            title: t("屏幕录制授权可能已失效"),
+            message: t("捕获到空白或无内容画面"),
+            detail: t(
+                "屏幕录制授权可能已失效，请在系统设置中移除 ScreenX 后重新授权并重启应用。",
+            ),
+            buttons: [t("打开系统设置"), t("继续截图")],
+            defaultId: 0,
+            cancelId: 1,
+        });
+        if (res.response === 0) {
+            shell.openExternal(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+            );
+            return null;
+        }
+    }
+
     return buffers;
 }
 
@@ -1615,6 +1661,7 @@ async function captureMacDisplaysPhysicalBuffers(): Promise<Record<
  * 统一截图入口 (按钮、快捷键、托盘共享同一函数)
  */
 let screenshotInProgress = false;
+let screenshotStartedAt = 0;
 
 let macHiddenWindowsBeforeCapture: BrowserWindow[] = [];
 let macPendingCaptureEndReason: MacCaptureEndReason = "cancel";
@@ -1734,13 +1781,35 @@ function restoreMacHiddenWindows(reason?: MacCaptureEndReason) {
 }
 
 async function startScreenshot(imgPath?: string, source = "unknown") {
+    if (isMac && !imgPath) {
+        const activeClipWin = clipWindowState.getWindow();
+        if (
+            activeClipWin &&
+            !activeClipWin.isDestroyed() &&
+            activeClipWin.isVisible()
+        ) {
+            console.log(
+                `[SCREENSHOT_TOGGLE_CLOSE] source=${source} closing active capture overlay`,
+            );
+            exitFullScreen();
+            return;
+        }
+    }
     if (screenshotInProgress) {
-        console.warn(
-            `[SCREENSHOT_IGNORED] source=${source} reason=in-progress`,
-        );
-        return;
+        if (isMac && Date.now() - screenshotStartedAt > 10000) {
+            console.warn(
+                `[SCREENSHOT_LOCK_RESET] source=${source} resetting stale in-progress lock`,
+            );
+            screenshotInProgress = false;
+        } else {
+            console.warn(
+                `[SCREENSHOT_IGNORED] source=${source} reason=in-progress`,
+            );
+            return;
+        }
     }
     screenshotInProgress = true;
+    screenshotStartedAt = Date.now();
     const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     console.log(`[SCREENSHOT_START] requestId=${requestId} source=${source}`);
     console.log(`[NATIVE_CAPTURE_BEGIN] requestId=${requestId}`);
@@ -2169,45 +2238,109 @@ mainOn("theme", ([arg1]) => {
 });
 
 mainOn("hotkey", ([type, name, key]) => {
+    const registerShortcut1 = (kName: keyof setting["快捷键"], acc: string) => {
+        return globalShortcut.register(acc, () => {
+            if (kName === "截屏搜索") {
+                console.log(
+                    `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()} key=${acc}`,
+                );
+                startScreenshot(undefined, "global-shortcut");
+            } else {
+                快捷键函数[kName]();
+            }
+        });
+    };
+    const registerShortcut2 = (kName: 功能, acc: string) => {
+        return globalShortcut.register(acc, () => {
+            if (isMac && kName === "long") {
+                startLongScreenshot("global-shortcut");
+            } else {
+                sendCaptureEvent(undefined, kName);
+            }
+        });
+    };
+
     if (type === "快捷键") {
+        // @ts-ignore
+        const oldKey = (store.get(`快捷键.${name}.key`) as string) || "";
         try {
-            try {
-                // @ts-ignore
-                globalShortcut.unregister(store.get(`快捷键.${name}.key`));
-            } catch {}
-            let ok = false;
+            if (oldKey) {
+                try {
+                    globalShortcut.unregister(oldKey);
+                } catch {}
+            }
+            let ok = true;
             if (key) {
-                ok = globalShortcut.register(key, () => {
-                    if (name === "截屏搜索") {
-                        console.log(
-                            `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()}`,
-                        );
-                        startScreenshot(undefined, "global-shortcut");
-                    } else {
-                        快捷键函数[name]();
-                    }
-                });
+                ok = registerShortcut1(name, key);
+                console.log(
+                    `[HOTKEY_UPDATE] 快捷键.${name}: "${oldKey}" -> "${key}" ok=${ok} isRegistered=${globalShortcut.isRegistered(key)}`,
+                );
+            }
+            if (!ok && isMac && oldKey) {
+                try {
+                    registerShortcut1(name, oldKey);
+                } catch (rollbackErr) {
+                    console.error(
+                        `[HOTKEY_ROLLBACK_FAILED] 快捷键.${name} oldKey=${oldKey}`,
+                        rollbackErr,
+                    );
+                }
+            }
+            if (ok && isMac) {
+                // @ts-ignore
+                store.set(`快捷键.${name}.key`, key);
             }
             return key ? ok : true;
         } catch (error) {
+            console.error(`[HOTKEY_UPDATE_ERROR] 快捷键.${name}`, error);
+            if (isMac && oldKey) {
+                try {
+                    registerShortcut1(name, oldKey);
+                } catch {}
+            }
             return false;
         }
     } else {
+        // @ts-ignore
+        const oldKey = (store.get(`全局工具快捷键.${name}`) as string) || "";
         try {
-            try {
-                globalShortcut.unregister(
-                    // @ts-ignore
-                    store.get(`全局工具快捷键.${name}`) as string,
-                );
-            } catch {}
+            if (oldKey) {
+                try {
+                    globalShortcut.unregister(oldKey);
+                } catch {}
+            }
             let ok = true;
             if (key) {
-                ok = globalShortcut.register(key, () => {
-                    sendCaptureEvent(undefined, name);
-                });
+                ok = registerShortcut2(name, key);
+                console.log(
+                    `[HOTKEY_UPDATE] 全局工具快捷键.${name}: "${oldKey}" -> "${key}" ok=${ok} isRegistered=${globalShortcut.isRegistered(key)}`,
+                );
+            }
+            if (!ok && isMac && oldKey) {
+                try {
+                    registerShortcut2(name, oldKey);
+                } catch (rollbackErr) {
+                    console.error(
+                        `[HOTKEY_ROLLBACK_FAILED] 全局工具快捷键.${name} oldKey=${oldKey}`,
+                        rollbackErr,
+                    );
+                }
+            }
+            if (ok && isMac) {
+                // @ts-ignore
+                store.set(`全局工具快捷键.${name}`, key);
             }
             return ok;
         } catch (error) {
+            console.error(
+                `[HOTKEY_UPDATE_ERROR] 全局工具快捷键.${name}`,
+                error,
+            );
+            if (isMac && oldKey) {
+                try {
+                    registerShortcut2(name, oldKey);
+                } catch {}
+            }
             return false;
         }
     }
