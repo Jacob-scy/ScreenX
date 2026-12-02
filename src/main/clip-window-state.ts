@@ -1,11 +1,11 @@
 export interface ClipWebContentsLike {
     isLoading: () => boolean;
-    on: (
-        event: "did-start-loading" | "did-finish-load",
-        listener: () => void,
-    ) => unknown;
-    once: (event: "did-finish-load", listener: () => void) => unknown;
-    removeListener: (event: "did-finish-load", listener: () => void) => unknown;
+    // biome-ignore lint/suspicious/noExplicitAny: 兼容 Electron WebContents 事件重载签名
+    on: (event: any, listener: () => void) => unknown;
+    // biome-ignore lint/suspicious/noExplicitAny: 兼容 Electron WebContents 事件重载签名
+    once: (event: any, listener: () => void) => unknown;
+    // biome-ignore lint/suspicious/noExplicitAny: 兼容 Electron WebContents 事件重载签名
+    removeListener: (event: any, listener: () => void) => unknown;
 }
 
 export interface ClipWindowLike {

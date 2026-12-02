@@ -1,4 +1,5 @@
 import type { InitOcrBase } from "esearch-ocr";
+import { renderSendSync } from "../../../lib/ipc";
 
 const path = require("node:path") as typeof import("path");
 const fs = require("node:fs") as typeof import("fs");
@@ -47,6 +48,16 @@ function loadOCR(
             ? p
             : path.join(__dirname, "../../assets/onnx/ppocr", p);
         if (fs.existsSync(xp)) return xp;
+        if (process.platform === "darwin" && !path.isAbsolute(p)) {
+            try {
+                const fallback = path.join(
+                    renderSendSync("runPath", []),
+                    "assets/onnx/ppocr",
+                    p,
+                );
+                if (fs.existsSync(fallback)) return fallback;
+            } catch {}
+        }
         return "";
     }
     const detp =

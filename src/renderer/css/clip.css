@@ -432,6 +432,275 @@ body input {
     background-color: transparent;
 }
 
+body[data-platform="darwin"] #long_rect {
+    pointer-events: none;
+    outline: 2px dashed #3b82f6;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.92);
+}
+
+body[data-platform="darwin"] #long_finish {
+    pointer-events: auto;
+    width: auto;
+    min-width: 68px;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 14px;
+    background-color: #ef4444;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 28px;
+    text-align: center;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+    user-select: none;
+    z-index: 20;
+}
+
+body[data-platform="darwin"] #long_finish:hover {
+    background-color: #dc2626;
+}
+
+/* macOS 现代截图主流程与横向直出标注工具栏（严格隔离在 [data-platform="darwin"]） */
+html[data-platform="darwin"] body {
+    background-color: transparent !important;
+}
+
+html[data-platform="darwin"] #editor {
+    top: 0 !important;
+    left: 0 !important;
+}
+
+html[data-platform="darwin"] #tool_bar,
+html[data-platform="darwin"] #draw_bar {
+    display: none !important;
+}
+
+html[data-platform="darwin"] #clip_wh {
+    border-radius: 999px;
+    padding: 4px 12px;
+    gap: 6px;
+    background: rgba(28, 28, 30, 0.78);
+    color: #f5f5f7;
+    border: 0.5px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
+    backdrop-filter: blur(20px) saturate(180%);
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-platform="darwin"] #clip_wh > div,
+html[data-platform="darwin"] #clip_wh > div > input {
+    color: #f5f5f7;
+    font-size: 12px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-platform="darwin"] #mouse_bar {
+    border-radius: 12px;
+    background: rgba(28, 28, 30, 0.84);
+    color: #f5f5f7;
+    border: 0.5px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+    backdrop-filter: blur(22px) saturate(180%);
+    overflow: hidden;
+}
+
+html[data-platform="darwin"] #mouse_bar #clip_xy,
+html[data-platform="darwin"] #mouse_bar #clip_copy {
+    color: #f5f5f7;
+    font-family: var(--monospace);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+html[data-platform="darwin"] #mouse_bar #clip_copy {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 6px;
+    margin: 4px 6px 6px;
+    padding: 2px 6px;
+}
+
+html[data-platform="darwin"] #mac_clip_hint {
+    position: fixed;
+    top: 28px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 30;
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: rgba(28, 28, 30, 0.78);
+    color: #f5f5f7;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+        sans-serif;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    border: 0.5px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    backdrop-filter: blur(20px) saturate(180%);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.16s ease;
+}
+
+html[data-platform="darwin"] #mac_clip_hint.mac_hint_show {
+    opacity: 1;
+}
+
+html[data-platform="darwin"] #mac_clip_toolbar {
+    position: fixed;
+    z-index: 25;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 5px 6px;
+    border-radius: 12px;
+    background: rgba(246, 246, 248, 0.86);
+    border: 0.5px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.08);
+    backdrop-filter: blur(24px) saturate(180%);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(4px);
+    transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+@media (prefers-color-scheme: dark) {
+    html[data-platform="darwin"] #mac_clip_toolbar,
+    html[data-platform="darwin"] #mac_color_popover {
+        background: rgba(38, 38, 42, 0.86);
+        border-color: rgba(255, 255, 255, 0.14);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+}
+
+html[data-platform="darwin"] #mac_clip_toolbar.mac_toolbar_show {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+}
+
+html[data-platform="darwin"] .mac_tool_btn {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: none;
+    transition: background-color 0.12s ease, transform 0.08s ease;
+}
+
+html[data-platform="darwin"] .mac_tool_btn .icon {
+    width: 17px;
+    height: 17px;
+    pointer-events: none;
+}
+
+html[data-platform="darwin"] .mac_tool_btn:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
+
+html[data-platform="darwin"] .mac_tool_btn:active {
+    transform: scale(0.94);
+    background-color: rgba(0, 0, 0, 0.12);
+}
+
+html[data-platform="darwin"] .mac_tool_btn.mac_tool_active {
+    background-color: rgba(0, 122, 255, 0.16);
+    box-shadow: inset 0 0 0 1px rgba(0, 122, 255, 0.45);
+}
+
+html[data-platform="darwin"] .mac_tool_btn.mac_tool_primary {
+    background-color: #007aff;
+}
+
+html[data-platform="darwin"] .mac_tool_btn.mac_tool_primary:hover {
+    background-color: #0066d6;
+}
+
+html[data-platform="darwin"] .mac_tool_btn.mac_tool_primary .icon {
+    filter: brightness(0) invert(1);
+}
+
+html[data-platform="darwin"] .mac_tool_sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: rgba(128, 128, 134, 0.28);
+    flex-shrink: 0;
+}
+
+html[data-platform="darwin"] .mac_color_dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    border: 1.5px solid rgba(255, 255, 255, 0.9);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+html[data-platform="darwin"] #mac_color_popover {
+    position: fixed;
+    z-index: 26;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: rgba(246, 246, 248, 0.9);
+    border: 0.5px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    backdrop-filter: blur(20px) saturate(180%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+}
+
+html[data-platform="darwin"] #mac_color_popover.mac_popover_show {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+html[data-platform="darwin"] .mac_color_swatch {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1.5px solid rgba(0, 0, 0, 0.18);
+    cursor: pointer;
+}
+
+html[data-platform="darwin"] .mac_stroke_btn {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    border: 1px solid rgba(128, 128, 134, 0.28);
+    background: transparent;
+    cursor: pointer;
+}
+
+@media (prefers-color-scheme: dark) {
+    html[data-platform="darwin"] .mac_tool_btn:hover {
+        background-color: rgba(255, 255, 255, 0.12);
+    }
+    html[data-platform="darwin"] .mac_tool_btn.mac_tool_active {
+        background-color: rgba(10, 132, 255, 0.26);
+        box-shadow: inset 0 0 0 1px rgba(10, 132, 255, 0.6);
+    }
+    html[data-platform="darwin"] .mac_stroke_btn {
+        color: #f5f5f7;
+    }
+}
+
 /* 编辑栏 */
 .range-b {
     font-size: calc(var(--bar-size) / 3.75);

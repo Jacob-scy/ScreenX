@@ -66,9 +66,10 @@ import {
     jsKeyCodeDisplay,
     macKeyFomat,
 } from "../../../lib/key.js";
+import { normalizeMacAcceleratorFromKeyEvent } from "../../../lib/mac-capture-utils";
 
 import { githubMirrorList } from "../../../lib/github_mirror";
-import { renderSend, renderSendSync } from "../../../lib/ipc";
+import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
 import { xget, xset } from "../../../lib/store/parse";
 import time_format from "../../../lib/time_format";
 import { safeJSONParse, tryD, tryx } from "../../../lib/utils";
@@ -259,6 +260,24 @@ const s: Partial<settingItem<SettingPath>> = {
                 ],
                 "框选后默认操作",
             ),
+    },
+    截图后行为: {
+        name: "截图后行为",
+        desc: "框选截图后按 Enter 键执行的默认操作",
+        el: () =>
+            xSelect(
+                [
+                    { value: "copy", name: "复制到剪贴板" },
+                    { value: "editor", name: "打开编辑器" },
+                    { value: "ding", name: "贴图" },
+                ],
+                "截图后行为",
+            ),
+    },
+    截屏时隐藏贴图: {
+        name: "截屏时隐藏贴图",
+        desc: "开启后截屏前会同时隐藏贴图窗口",
+        el: () => check("截屏时隐藏贴图"),
     },
     "框选.识别窗口": {
         name: "识别窗口",
@@ -1544,6 +1563,8 @@ const main: {
                     "工具栏.功能",
                     "框选.颜色.遮罩",
                     "显示四角坐标",
+                    "截图后行为",
+                    "截屏时隐藏贴图",
                     "框选后默认操作",
                     "鼠标快捷键.右键",
                     "鼠标快捷键.双击",
@@ -1714,6 +1735,7 @@ const bindF2: { f: (has: boolean) => void; keys: SettingPath[] }[] = [
             "取色器",
             "框选",
             "显示四角坐标",
+            "截图后行为",
             "框选后默认操作",
             "快速截屏",
             "工具快捷键",
@@ -3265,15 +3287,47 @@ function hotkey() {
         })
         .on("blur", () => {
             isFocus = false;
+            if (isMac) {
+                typing = 0;
+                keyList.clear();
+            }
             cvalue((mainKey ?? "").split("+"));
         })
         .on("keydown", (e) => {
             if (!isFocus) return;
             e.preventDefault();
+            if (isMac) {
+                const normalized = normalizeMacAcceleratorFromKeyEvent({
+                    code: e.code,
+                    key: e.key,
+                    ctrlKey: e.ctrlKey,
+                    altKey: e.altKey,
+                    shiftKey: e.shiftKey,
+                    metaKey: e.metaKey,
+                });
+                if (!normalized) {
+                    const mods: string[] = [];
+                    if (e.ctrlKey) mods.push("Control");
+                    if (e.altKey) mods.push("Alt");
+                    if (e.shiftKey) mods.push("Shift");
+                    if (e.metaKey) mods.push("Command");
+                    if (mods.length > 0) cvalue(mods);
+                    return;
+                }
+                cvalue(normalized.split("+"));
+                typing = 0;
+                keyList.clear();
+                isFocus = false;
+                i.el.blur();
+                ev();
+                return;
+            }
             if (typing === 0) {
                 i.clear();
                 keyList.clear();
-                ev();
+                if (!isMac) {
+                    ev();
+                }
             }
             typing++;
 
@@ -3282,6 +3336,7 @@ function hotkey() {
             cvalue(Array.from(keyList));
         })
         .on("keyup", (e) => {
+            if (isMac) return;
             e.preventDefault();
             const key = jsKey2ele(macKeyFomat(e.key));
             if (!keyList.has(key)) {
@@ -3289,7 +3344,10 @@ function hotkey() {
                 keyList.add(key);
                 cvalue(Array.from(keyList));
             } else {
-                typing--;
+                typing = Math.max(0, typing - 1);
+            }
+            if (isMac && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+                typing = 0;
             }
             if (typing === 0) {
                 ev();
@@ -3910,6 +3968,317 @@ function isDarkMode() {
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
+const isMacPlatform = process.platform === "darwin";
+
+function renderMacShortcutsPage() {
+    if (!defaultSetting) {
+        defaultSetting = renderSendSync("getDefaultSetting", []);
+    }
+    const groups: {
+        title: string;
+        rows: {
+            path: SettingPath;
+            label: string;
+            scope: "global" | "clip";
+            globalKind?: ["1", keyof setting["快捷键"]] | ["2", 功能];
+        }[];
+    }[] = [
+        {
+            title: t("截图"),
+            rows: [
+                {
+                    path: "快捷键.截屏搜索.key",
+                    label: t("截屏搜索"),
+                    scope: "global",
+                    globalKind: ["1", "截屏搜索"],
+                },
+                {
+                    path: "快捷键.快速截屏.key",
+                    label: t("快速截屏"),
+                    scope: "global",
+                    globalKind: ["1", "快速截屏"],
+                },
+                { path: "工具快捷键.copy", label: t("复制"), scope: "clip" },
+                { path: "工具快捷键.save", label: t("保存"), scope: "clip" },
+                { path: "工具快捷键.close", label: t("关闭"), scope: "clip" },
+            ],
+        },
+        {
+            title: t("长截图"),
+            rows: [
+                {
+                    path: "全局工具快捷键.long",
+                    label: t("长截图"),
+                    scope: "global",
+                    globalKind: ["2", "long"],
+                },
+                {
+                    path: "快捷键.结束广截屏.key",
+                    label: t("结束广截屏"),
+                    scope: "global",
+                    globalKind: ["1", "结束广截屏"],
+                },
+                {
+                    path: "工具快捷键.long",
+                    label: t("截屏内长截图"),
+                    scope: "clip",
+                },
+            ],
+        },
+        {
+            title: "OCR",
+            rows: [
+                {
+                    path: "快捷键.自动识别.key",
+                    label: t("自动识别"),
+                    scope: "global",
+                    globalKind: ["1", "自动识别"],
+                },
+                {
+                    path: "全局工具快捷键.ocr",
+                    label: t("全局文字识别"),
+                    scope: "global",
+                    globalKind: ["2", "ocr"],
+                },
+                { path: "工具快捷键.ocr", label: t("文字识别"), scope: "clip" },
+            ],
+        },
+        {
+            title: t("贴图"),
+            rows: [
+                {
+                    path: "快捷键.剪贴板贴图.key",
+                    label: t("剪贴板贴图"),
+                    scope: "global",
+                    globalKind: ["1", "剪贴板贴图"],
+                },
+                {
+                    path: "全局工具快捷键.ding",
+                    label: t("全局屏幕贴图"),
+                    scope: "global",
+                    globalKind: ["2", "ding"],
+                },
+                {
+                    path: "工具快捷键.ding",
+                    label: t("屏幕贴图"),
+                    scope: "clip",
+                },
+            ],
+        },
+        {
+            title: t("划词"),
+            rows: [
+                {
+                    path: "快捷键.选中搜索.key",
+                    label: t("选中搜索"),
+                    scope: "global",
+                    globalKind: ["1", "选中搜索"],
+                },
+                {
+                    path: "快捷键.剪贴板搜索.key",
+                    label: t("剪贴板搜索"),
+                    scope: "global",
+                    globalKind: ["1", "剪贴板搜索"],
+                },
+            ],
+        },
+        {
+            title: t("其他"),
+            rows: [
+                {
+                    path: "快捷键.主页面.key",
+                    label: t("主页面"),
+                    scope: "global",
+                    globalKind: ["1", "主页面"],
+                },
+                {
+                    path: "工具快捷键.open",
+                    label: t("其他应用打开"),
+                    scope: "clip",
+                },
+            ],
+        },
+    ];
+
+    const listContainer = view("y").class("mac_sc_groups");
+    const filterInput = input()
+        .attr({ placeholder: t("搜索快捷键…") })
+        .class("mac_sc_search");
+
+    const resetAllBtn = button(noI18n(t("全部恢复默认")))
+        .class("mac_sc_reset_all")
+        .on("click", () => {
+            if (!defaultSetting) return;
+            for (const g of groups) {
+                for (const row of g.rows) {
+                    const defVal = String(
+                        xget(
+                            defaultSetting as unknown as Record<
+                                string,
+                                unknown
+                            >,
+                            row.path,
+                        ) ?? "",
+                    );
+                    if (row.globalKind) {
+                        const ok =
+                            row.globalKind[0] === "1"
+                                ? renderSendSync("hotkey", [
+                                      "快捷键",
+                                      row.globalKind[1],
+                                      defVal,
+                                  ])
+                                : renderSendSync("hotkey", [
+                                      "快捷键2",
+                                      row.globalKind[1],
+                                      defVal,
+                                  ]);
+                        if (ok) {
+                            setSet(row.path, defVal as never);
+                        }
+                    } else {
+                        setSet(row.path, defVal as never);
+                    }
+                }
+            }
+            renderRows(filterInput.gv);
+        });
+
+    const topBar = view("x")
+        .class("mac_sc_topbar")
+        .add([filterInput, resetAllBtn]);
+
+    function renderRows(query: string) {
+        listContainer.clear();
+        const q = query.trim().toLowerCase();
+        for (const g of groups) {
+            const matched = g.rows.filter(
+                (r) =>
+                    !q ||
+                    r.label.toLowerCase().includes(q) ||
+                    g.title.toLowerCase().includes(q) ||
+                    String(getSet(r.path) ?? "")
+                        .toLowerCase()
+                        .includes(q),
+            );
+            if (matched.length === 0) continue;
+
+            const card = view("y").class("mac_sc_card");
+            for (const row of matched) {
+                const currentVal = String(getSet(row.path) ?? "");
+                const defVal = String(
+                    defaultSetting
+                        ? (xget(
+                              defaultSetting as unknown as Record<
+                                  string,
+                                  unknown
+                              >,
+                              row.path,
+                          ) ?? "")
+                        : "",
+                );
+                const hk = hotkey();
+                hk.sv(currentVal);
+                const conflictMsg = ele("span")
+                    .class("mac_sc_conflict_msg")
+                    .style({ display: "none" });
+                const resetBtn = button(noI18n(t("恢复默认")))
+                    .class("mac_sc_row_reset")
+                    .style({
+                        visibility:
+                            currentVal === defVal ? "hidden" : "visible",
+                    });
+
+                const applyVal = (nextVal: string) => {
+                    if (row.globalKind) {
+                        const ok =
+                            row.globalKind[0] === "1"
+                                ? renderSendSync("hotkey", [
+                                      "快捷键",
+                                      row.globalKind[1],
+                                      nextVal,
+                                  ])
+                                : renderSendSync("hotkey", [
+                                      "快捷键2",
+                                      row.globalKind[1],
+                                      nextVal,
+                                  ]);
+                        if (!ok) {
+                            rowEl.el.classList.add("mac_sc_row_conflict");
+                            conflictMsg
+                                .clear()
+                                .add(noI18n(t("快捷键已被占用，已恢复原配置")))
+                                .style({ display: "inline" });
+                            hk.sv(String(getSet(row.path) ?? ""));
+                            return;
+                        }
+                    }
+                    rowEl.el.classList.remove("mac_sc_row_conflict");
+                    conflictMsg.style({ display: "none" });
+                    setSet(row.path, nextVal as never);
+                    resetBtn.style({
+                        visibility: nextVal === defVal ? "hidden" : "visible",
+                    });
+                };
+
+                hk.on("input", () => {
+                    applyVal(hk.gv);
+                });
+                resetBtn.on("click", () => {
+                    hk.sv(defVal);
+                    applyVal(defVal);
+                });
+
+                const rowEl = view("x")
+                    .class("mac_sc_row")
+                    .add([
+                        view("y")
+                            .class("mac_sc_row_info")
+                            .add([
+                                view("x")
+                                    .class("mac_sc_row_title")
+                                    .add([
+                                        txt(row.label, true),
+                                        ele("span")
+                                            .class("mac_sc_scope")
+                                            .add(
+                                                noI18n(
+                                                    row.scope === "global"
+                                                        ? t("全局")
+                                                        : t("截屏内"),
+                                                ),
+                                            ),
+                                    ]),
+                                conflictMsg,
+                            ]),
+                        spacer(),
+                        hk,
+                        resetBtn,
+                    ]);
+                card.add(rowEl);
+            }
+
+            listContainer.add(
+                view("y")
+                    .class("mac_sc_group")
+                    .add([
+                        ele("div")
+                            .class("mac_sc_group_title")
+                            .add(noI18n(g.title)),
+                        card,
+                    ]),
+            );
+        }
+    }
+
+    filterInput.on("input", () => {
+        renderRows(filterInput.gv);
+    });
+    renderRows("");
+
+    mainView.add([topBar, listContainer]);
+}
+
 async function showPage(page: (typeof main)[0] | undefined) {
     if (!page) {
         console.warn("Page not found");
@@ -3919,6 +4288,10 @@ async function showPage(page: (typeof main)[0] | undefined) {
     mainViewP.el.scrollTop = 0;
     mainView.add(ele("h1").add(noI18n(page.pageName)));
     if (page.desc) mainView.add(comment(page.desc));
+    if (isMacPlatform && page.pageName === t("快捷键")) {
+        renderMacShortcutsPage();
+        return;
+    }
     if (page.settings) {
         for (const setting of page.settings) {
             mainView.add(renderSetting(setting));
@@ -4080,6 +4453,14 @@ for (const p of main) {
         }
 }
 
+if (isMacPlatform) {
+    const scIdx = main.findIndex((p) => p.pageName === t("快捷键"));
+    if (scIdx > 0) {
+        const [scPage] = main.splice(scIdx, 1);
+        main.unshift(scPage);
+    }
+}
+
 pack(document.body).style({ display: "flex" });
 
 setTitle(t("设置"));
@@ -4122,9 +4503,146 @@ addStyle({
         transition: "var(--transition)",
         fontFamily: "var(--monospace)",
     },
+    'html[data-platform="darwin"] body': {
+        background: "var(--bg)",
+    },
+    'html[data-platform="darwin"] #mac_setting_sidebar': {
+        width: "212px",
+        padding: "14px 10px",
+        background: "var(--mac-sidebar-bg)",
+        borderRight: "0.5px solid var(--border-color)",
+        boxSizing: "border-box",
+        gap: "2px",
+    },
+    'html[data-platform="darwin"] #mac_setting_sidebar label': {
+        display: "flex",
+        alignItems: "center",
+        padding: "7px 12px",
+        borderRadius: "7px",
+        fontSize: "13px",
+        fontWeight: 500,
+        cursor: "pointer",
+        transition: "background-color 0.14s ease, color 0.14s ease",
+    },
+    'html[data-platform="darwin"] #mac_setting_sidebar label:hover': {
+        background: "var(--hover-color)",
+    },
+    'html[data-platform="darwin"] #mac_setting_sidebar label:has(input:checked)':
+        {
+            background: "var(--accent-soft)",
+            color: "var(--accent-color)",
+            fontWeight: 600,
+        },
+    'html[data-platform="darwin"] h1': {
+        fontSize: "20px",
+        fontWeight: 600,
+        letterSpacing: "-0.01em",
+        marginBlock: "4px 14px",
+    },
+    'html[data-platform="darwin"] h2': {
+        fontSize: "13px",
+        fontWeight: 600,
+        color: "var(--font-color-l)",
+        background: "var(--bg)",
+        paddingBlock: "6px",
+        marginBlock: "18px 8px",
+        borderBottom: "0.5px solid var(--border-color)",
+    },
+    'html[data-platform="darwin"] #mac_setting_main > div:not(.mac_sc_topbar):not(.mac_sc_groups)':
+        {
+            marginBlock: "10px",
+            padding: "12px 14px",
+            borderRadius: "10px",
+            background: "var(--mac-surface)",
+            border: "0.5px solid var(--border-color)",
+            boxShadow: "var(--mac-card-shadow)",
+        },
+    'html[data-platform="darwin"] .mac_sc_topbar': {
+        alignItems: "center",
+        gap: "10px",
+        marginBlock: "8px 16px",
+    },
+    'html[data-platform="darwin"] .mac_sc_search': {
+        flexGrow: 1,
+        width: "auto !important",
+        minWidth: "180px",
+        height: "32px",
+        paddingInline: "10px",
+        fontFamily: "var(--main-font) !important",
+    },
+    'html[data-platform="darwin"] .mac_sc_reset_all': {
+        height: "32px",
+        paddingInline: "12px",
+        fontSize: "12.5px",
+        whiteSpace: "nowrap",
+        flexShrink: 0,
+    },
+    'html[data-platform="darwin"] .mac_sc_groups': {
+        gap: "16px",
+    },
+    'html[data-platform="darwin"] .mac_sc_group': {
+        gap: "6px",
+    },
+    'html[data-platform="darwin"] .mac_sc_group_title': {
+        fontSize: "12px",
+        fontWeight: 600,
+        color: "var(--font-color-l)",
+        paddingInline: "4px",
+    },
+    'html[data-platform="darwin"] .mac_sc_card': {
+        borderRadius: "10px",
+        background: "var(--mac-surface)",
+        border: "0.5px solid var(--border-color)",
+        boxShadow: "var(--mac-card-shadow)",
+        overflow: "hidden",
+    },
+    'html[data-platform="darwin"] .mac_sc_row': {
+        alignItems: "center",
+        gap: "10px",
+        padding: "10px 14px",
+        borderBottom: "0.5px solid var(--border-color)",
+        flexWrap: "wrap",
+    },
+    'html[data-platform="darwin"] .mac_sc_row:last-child': {
+        borderBottom: "none",
+    },
+    'html[data-platform="darwin"] .mac_sc_row_conflict': {
+        background: "rgba(255, 59, 48, 0.08)",
+        boxShadow: "inset 3px 0 0 var(--mac-danger)",
+    },
+    'html[data-platform="darwin"] .mac_sc_row_info': {
+        gap: "2px",
+    },
+    'html[data-platform="darwin"] .mac_sc_row_title': {
+        alignItems: "center",
+        gap: "6px",
+        fontSize: "13px",
+        fontWeight: 500,
+    },
+    'html[data-platform="darwin"] .mac_sc_scope': {
+        fontSize: "11px",
+        fontWeight: 500,
+        color: "var(--font-color-l)",
+        background: "var(--hover-color)",
+        padding: "1px 6px",
+        borderRadius: "999px",
+    },
+    'html[data-platform="darwin"] .mac_sc_conflict_msg': {
+        fontSize: "11.5px",
+        color: "var(--mac-danger)",
+        fontWeight: 500,
+    },
+    'html[data-platform="darwin"] .mac_sc_row_reset': {
+        height: "26px !important",
+        paddingInline: "8px !important",
+        fontSize: "12px !important",
+        color: "var(--font-color-l)",
+        whiteSpace: "nowrap",
+    },
 });
 
 const sideBar = view("y")
+    .attr({ id: "mac_setting_sidebar" })
     .addInto()
     .style({
         padding: cssVar("o-padding"),
@@ -4195,6 +4713,7 @@ const mainViewP = view().addInto().style({
 });
 mainViewP.add(searchBar);
 const mainView = view()
+    .attr({ id: "mac_setting_main" })
     .addInto(mainViewP)
     .style({
         maxWidth: "680px",
@@ -4270,6 +4789,16 @@ historyEl.addInto(sideBar);
 bindRun();
 
 showPage(main[0]);
+
+renderOn("settingSelectTab", ([tab]) => {
+    if (tab === "shortcuts") {
+        const idx = main.findIndex((p) => p.pageName === t("快捷键"));
+        if (idx >= 0) {
+            sideBarG.set(String(idx));
+            showPage(main[idx]);
+        }
+    }
+});
 
 document.body.onclick = (e) => {
     const el = (e.target as HTMLElement)?.closest("a") as HTMLAnchorElement;

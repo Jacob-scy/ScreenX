@@ -20,6 +20,7 @@ export interface setting {
         剪贴板贴图: { key: string };
     };
     点击托盘自动截图: boolean;
+    mac首次引导已完成?: boolean;
     全局工具快捷键: { [key in 功能]: string };
     工具快捷键: { [key in 功能]: string };
     截屏编辑快捷键: {
@@ -200,6 +201,8 @@ export interface setting {
     };
     保存名称: { 前缀: string; 时间: string; 后缀: string };
     框选后默认操作: "no" | 功能;
+    截图后行为: "copy" | "editor" | "ding";
+    截屏时隐藏贴图?: boolean;
     快速截屏: { 模式: "clip" | "path"; 路径: string };
     引擎: {
         记忆: {

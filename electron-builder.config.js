@@ -1,7 +1,7 @@
 // @ts-check
 const fs = require("node:fs");
 const path = require("node:path");
-const { execSync } = require("node:child_process");
+const { execFileSync, execSync } = require("node:child_process");
 const yauzl = require("yauzl");
 
 function ensureDir(dir) {
@@ -179,14 +179,36 @@ const build = {
         depends: ["ffmpeg-free"],
     },
     mac: {
+        icon: "./assets/branding/ScreenX.icns",
+        identity: null,
+        notarize: false,
+        hardenedRuntime: false,
+        gatekeeperAssess: false,
+        artifactName: "${productName}-${version}-mac-${arch}.${ext}",
+        extendInfo: {
+            NSScreenCaptureUsageDescription:
+                "ScreenX 需要屏幕录制权限以截取屏幕画面与滚动长截图。",
+            NSAppleEventsUsageDescription:
+                "ScreenX 需要辅助功能与自动化权限以模拟复制当前选区文本。",
+        },
         files: [
+            "!release/**",
+            "!upload_to_r2/**",
+            "!build/**",
+            "!temp/**",
+            "!scripts/**",
+            "!docs/**",
+            "!*.zip",
+            "!*.exe",
+            "!*.dmg",
+            "!lib/copy.exe",
             "!lib/gtk-open-with",
             "!lib/kde-open-with",
-            "!assets/logo/1024x1024.png",
-            "!assets/logo/512x512.png",
             "!assets/logo/icon.ico",
-            "!node_modules/onnxruntime-node/bin/napi-v3/win32",
-            "!node_modules/onnxruntime-node/bin/napi-v3/linux",
+            "!assets/branding/ScreenX.ico",
+            "!assets/branding/screenx-icon.ico",
+            "!node_modules/onnxruntime-node/bin/**/win32",
+            "!node_modules/onnxruntime-node/bin/**/linux",
         ],
         target: [
             {
@@ -256,6 +278,27 @@ const build = {
             .map((i) => i.replace(".json", ""))
             .concat("zh-HANS")
             .map((i) => i.split("-")[0]);
+        if (c.electronPlatformName === "darwin") {
+            const appName = `${c.packager.appInfo.productFilename}.app`;
+            const appBundlePath = path.join(c.appOutDir, appName);
+            if (fs.existsSync(appBundlePath)) {
+                console.log(
+                    `[afterPack] Applying ad-hoc signature to ${appBundlePath}...`,
+                );
+                execFileSync(
+                    "codesign",
+                    ["--force", "--deep", "--sign", "-", appBundlePath],
+                    { stdio: "inherit" },
+                );
+                execFileSync(
+                    "codesign",
+                    ["--verify", "--deep", "--strict", appBundlePath],
+                    { stdio: "inherit" },
+                );
+                console.log("[afterPack] Ad-hoc signature verified.");
+            }
+            return;
+        }
         if (process.platform !== "darwin")
             try {
                 const files = fs
@@ -283,9 +326,11 @@ const otherPlatform = Object.keys(platformMap).filter((i) => i !== platform);
 // @ts-ignore
 const files = build[platform2]?.files;
 
-// 移除 onnxruntime-node/bin/napi-v3/
+// 移除 onnxruntime-node 对应平台非目标架构二进制
 files?.push(
-    `!node_modules/onnxruntime-node/bin/napi-v3/${platform}/${archFilter}`,
+    platform === "darwin"
+        ? `!node_modules/onnxruntime-node/bin/**/${platform}/${archFilter}`
+        : `!node_modules/onnxruntime-node/bin/napi-v3/${platform}/${archFilter}`,
 );
 
 // 移除 uiohook-napi/prebuilds

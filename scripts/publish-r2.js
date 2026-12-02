@@ -47,6 +47,23 @@ if (fs.existsSync(zipPath)) {
     execSync(cmd, { stdio: 'inherit', env: process.env });
 }
 
+// 上传 macOS 安装镜像与压缩包（仅当对应产物存在时上传，不影响纯 Windows 发布流程）
+for (const macDmgName of [`ScreenX-${version}-mac-arm64.dmg`, `ScreenX-${version}-mac.dmg`]) {
+    const dmgPath = path.join(releaseVerDir, macDmgName);
+    if (fs.existsSync(dmgPath)) {
+        console.log(`>>> 上传 macOS 安装包: ${macDmgName}...`);
+        const cmd = `pnpm exec wrangler r2 object put ${bucketName}/screenx/v${version}/${macDmgName} --file "${dmgPath}" --content-type application/x-apple-diskimage --content-disposition "attachment; filename=\\"${macDmgName}\\"" --remote`;
+        execSync(cmd, { stdio: 'inherit', env: process.env });
+    }
+}
+const macZipName = `ScreenX-${version}-mac-arm64.zip`;
+const macZipPath = path.join(releaseVerDir, macZipName);
+if (fs.existsSync(macZipPath)) {
+    console.log(`>>> 上传 macOS 归档包: ${macZipName}...`);
+    const cmd = `pnpm exec wrangler r2 object put ${bucketName}/screenx/v${version}/${macZipName} --file "${macZipPath}" --content-type application/zip --remote`;
+    execSync(cmd, { stdio: 'inherit', env: process.env });
+}
+
 // 上传源码包
 const sourcePath = path.join(releaseVerDir, `ScreenX-${version}-source.zip`);
 if (fs.existsSync(sourcePath)) {

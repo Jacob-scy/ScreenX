@@ -85,12 +85,15 @@ type Message = {
     save_file_path: (type: string) => string;
     ok_save: (m: string) => void;
     clip_stop_long: () => void;
+    mac_long_state: (running: boolean) => void;
+    clip_switch_screen: (displayId: number) => void;
     clip_init: (
         displays: Electron.Display[],
         imgBuffer: Buffer | undefined,
         mainid: number,
         act: 功能 | undefined,
         reqId?: string,
+        macDisplayBuffers?: Record<number, Uint8Array>,
     ) => void;
     open_this_browser: (window_name: number, url: string) => void;
     edit_pic: (img: Buffer<ArrayBufferLike>) => void;
@@ -134,6 +137,10 @@ type Message = {
           ) => boolean)
         | ((type: "快捷键2", name: 功能, key: string) => boolean);
     reloadMainFromSetting: () => void;
+    openSetting: (tab?: string) => void;
+    settingSelectTab: (tab: string) => void;
+    macPermissionStatus: () => { screen: string; accessibility: boolean };
+    macOpenPrivacySettings: (kind: "screen" | "accessibility") => void;
     getDefaultSetting: () => setting;
     reload: () => void;
     exit: () => void;
@@ -179,6 +186,7 @@ type Message = {
     }[];
     trigger_screenshot: () => void;
     trigger_long_screenshot: () => void;
+    isMacAccessibilityTrusted: () => boolean;
 };
 
 const name = "ipc";

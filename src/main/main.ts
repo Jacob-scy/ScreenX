@@ -21,13 +21,14 @@ import {
     screen,
     session,
     shell,
+    systemPreferences,
 } from "electron";
 
 import minimist from "minimist";
 
 import initScreenShots from "../renderer/screenShot/screenShot";
 
-import { exec } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import {
     cpSync,
     existsSync,
@@ -52,6 +53,15 @@ import {
     mainSend,
     storeIpcArgsSchema,
 } from "../../lib/ipc";
+import {
+    type MacCaptureEndReason,
+    type MacWindowCandidate,
+    computeMacOverlayBoundsCheck,
+    decideMacWindowRestoreAction,
+    detectSuspectedBlankOrWallpaperFrame,
+    pickMacTargetDisplay,
+    selectMacWindowsToHide,
+} from "../../lib/mac-capture-utils";
 import type { SettingPath } from "../../lib/store/renderStore";
 import Store from "../../lib/store/store";
 import time_format from "../../lib/time_format";
@@ -71,10 +81,20 @@ import {
     createDingPollingLoop,
 } from "./ding-loop";
 import {
+    type MacMediaAccessStatus,
+    checkAndGuideMacAccessibilityPermission,
+    checkAndGuideMacScreenCapturePermission,
+} from "./macos-permissions";
+import {
     isSafeExternalUrl,
     isSafeWebNavigationUrl,
     safeOpenExternal,
 } from "./open-url";
+import {
+    clampMacDingBounds,
+    getPlatformShortcutDefaults,
+    sanitizeSaveFileName,
+} from "./platform-defaults";
 
 app.setName("ScreenX");
 
@@ -185,6 +205,12 @@ const screenShotArgs = [
 ] as const;
 
 const keepClip = store.get("保留截屏窗口");
+function shouldKeepClip(): boolean {
+    if (process.platform === "darwin") {
+        return store.get("保留截屏窗口") ?? true;
+    }
+    return Boolean(keepClip);
+}
 
 function mainUrl(fileName: string) {
     if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
@@ -235,16 +261,110 @@ if (!store.get("硬件加速")) {
     app.disableHardwareAcceleration();
 }
 
+async function ensureMacAccessibilityPermission(): Promise<boolean> {
+    if (process.platform !== "darwin") return true;
+    return checkAndGuideMacAccessibilityPermission({
+        platform: process.platform,
+        isTrustedAccessibility: (prompt) =>
+            systemPreferences.isTrustedAccessibilityClient(prompt),
+        showGuideDialog: async () => {
+            const res = await dialog.showMessageBox({
+                type: "warning",
+                title: t("需要辅助功能权限"),
+                message: t("需要辅助功能权限才能模拟复制选区文字"),
+                detail: t(
+                    "请在“系统设置 → 隐私与安全性 → 辅助功能”中勾选 ScreenX，授权后即可使用划词取词。",
+                ),
+                buttons: [t("打开系统设置"), t("取消")],
+                defaultId: 0,
+                cancelId: 1,
+            });
+            return res.response === 0;
+        },
+        openSystemSettings: (targetUrl) => shell.openExternal(targetUrl),
+    });
+}
+
+function snapshotMacClipboard() {
+    const formats = clipboard.availableFormats();
+    const text = clipboard.readText();
+    const html = clipboard.readHTML();
+    const rtf = clipboard.readRTF();
+    const image = clipboard.readImage();
+    const hasImage = !image.isEmpty();
+    return {
+        hadContent:
+            formats.length > 0 ||
+            Boolean(text) ||
+            Boolean(html) ||
+            Boolean(rtf) ||
+            hasImage,
+        text,
+        html,
+        rtf,
+        image: hasImage ? image : undefined,
+    };
+}
+
+function restoreMacClipboard(
+    snap: ReturnType<typeof snapshotMacClipboard>,
+): void {
+    if (!snap.hadContent) {
+        clipboard.clear();
+        return;
+    }
+    const data: Electron.Data = {};
+    if (snap.text) data.text = snap.text;
+    if (snap.html) data.html = snap.html;
+    if (snap.rtf) data.rtf = snap.rtf;
+    if (snap.image) data.image = snap.image;
+    if (Object.keys(data).length > 0) {
+        clipboard.write(data);
+    }
+}
+
 /**
  * 复制选区，存在变化，回调
  */
 async function copyText(callback: (t: string) => void) {
-    const oClipboard = clipboard.readText();
     if (process.platform === "darwin") {
-        exec(
-            `osascript -e 'tell application "System Events"' -e 'delay 0.1' -e 'key code 8 using command down' -e 'end tell'`,
-        );
-    } else if (process.platform === "win32") {
+        const trusted = await ensureMacAccessibilityPermission();
+        if (!trusted) {
+            return;
+        }
+        const snap = snapshotMacClipboard();
+        clipboard.clear();
+        await sleep(60);
+        await new Promise<void>((resolve) => {
+            execFile(
+                "/usr/bin/osascript",
+                [
+                    "-e",
+                    'tell application "System Events" to key code 8 using command down',
+                ],
+                { timeout: 1500 },
+                () => resolve(),
+            );
+        });
+        let selected = "";
+        for (let attempt = 0; attempt < 10; attempt++) {
+            await sleep(30);
+            selected = clipboard.readText();
+            if (selected) break;
+        }
+        let v = selected;
+        for (const i of store.get("主搜索功能.自动搜索排除")) {
+            if (selected.match(i)) {
+                v = "";
+                break;
+            }
+        }
+        restoreMacClipboard(snap);
+        callback(v);
+        return;
+    }
+    const oClipboard = clipboard.readText();
+    if (process.platform === "win32") {
         exec(`"${join(runPath, "lib/copy.exe")}"`);
     } else if (process.platform === "linux") {
         // @ts-ignore
@@ -417,6 +537,12 @@ async function argRun(c: string[], first?: boolean) {
     async function getImg() {
         let img: NativeImage | undefined = undefined;
         if (!path) {
+            if (
+                process.platform === "darwin" &&
+                !(await ensureMacScreenCapturePermission())
+            ) {
+                return undefined;
+            }
             const screenShots = initScreenShots(...screenShotArgs);
             await sleep(argv.delay || 0);
             img = (
@@ -535,9 +661,15 @@ const 快捷键函数: Record<keyof setting["快捷键"], () => void> = {
 let contextMenu: Electron.Menu | null = null;
 let tray: Tray | null = null;
 const trayIcons: Record<string, NativeImage> = {
-    macTem: nativeImage.createFromPath(
-        join(runPath, "assets/logo/bw/macIconTemplate.png"),
-    ),
+    macTem: (() => {
+        const icon = nativeImage.createFromPath(
+            join(runPath, "assets/logo/bw/macIconTemplate.png"),
+        );
+        if (process.platform === "darwin") {
+            icon.setTemplateImage(true);
+        }
+        return icon;
+    })(),
     color: nativeImage.createFromPath(join(runPath, "assets/logo/32x32.png")),
     white: nativeImage.createFromPath(
         join(runPath, "assets/logo/bw/32x32_white.png"),
@@ -599,7 +731,11 @@ app.whenReady().then(() => {
 
     if (store.get("托盘") !== "无") {
         // 托盘
-        tray = new Tray(join(runPath, "assets/logo/32x32.png"));
+        tray = new Tray(
+            process.platform === "darwin"
+                ? trayIcons.macTem
+                : join(runPath, "assets/logo/32x32.png"),
+        );
         console.log("[TRAY_CREATE]");
 
         function update() {
@@ -609,18 +745,41 @@ app.whenReady().then(() => {
         contextMenu = Menu.buildFromTemplate([
             {
                 label: `${t("自动识别")}`,
+                ...(isMac && store.get("快捷键.自动识别.key")
+                    ? { accelerator: store.get("快捷键.自动识别.key") }
+                    : {}),
                 click: () => {
                     autoOpen();
                 },
             },
             {
                 label: t("截屏搜索"),
+                ...(isMac && store.get("快捷键.截屏搜索.key")
+                    ? { accelerator: store.get("快捷键.截屏搜索.key") }
+                    : {}),
                 click: () => {
                     setTimeout(() => {
                         showPhoto();
                     }, store.get("主搜索功能.截屏搜索延迟"));
                 },
             },
+            ...(isMac
+                ? [
+                      {
+                          label: t("长截图"),
+                          ...(store.get("全局工具快捷键.long")
+                              ? {
+                                    accelerator: store.get(
+                                        "全局工具快捷键.long",
+                                    ),
+                                }
+                              : {}),
+                          click: () => {
+                              startLongScreenshot();
+                          },
+                      },
+                  ]
+                : []),
             {
                 label: t("选中搜索"),
                 click: () => {
@@ -646,6 +805,9 @@ app.whenReady().then(() => {
             },
             {
                 label: t("剪贴板贴图"),
+                ...(isMac && store.get("快捷键.剪贴板贴图.key")
+                    ? { accelerator: store.get("快捷键.剪贴板贴图.key") }
+                    : {}),
                 click: () => {
                     dingFromClipBoard();
                 },
@@ -712,12 +874,30 @@ app.whenReady().then(() => {
                     createMainWindow({ type: "text", content: "" });
                 },
             },
-            {
-                label: t("设置"),
-                click: () => {
-                    createSettingWindow();
-                },
-            },
+            ...(isMac
+                ? [
+                      {
+                          label: t("偏好设置…"),
+                          accelerator: "Command+,",
+                          click: () => {
+                              createSettingWindow();
+                          },
+                      },
+                      {
+                          label: t("快捷键…"),
+                          click: () => {
+                              createSettingWindow("shortcuts");
+                          },
+                      },
+                  ]
+                : [
+                      {
+                          label: t("设置"),
+                          click: () => {
+                              createSettingWindow();
+                          },
+                      },
+                  ]),
             {
                 label: t("教程帮助"),
                 click: () => {
@@ -851,13 +1031,19 @@ app.whenReady().then(() => {
 
     // tmp目录
     if (!existsSync(tmpDir)) mkdir(tmpDir, () => {});
-    if (keepClip) {
+    if (shouldKeepClip()) {
         clipWindowState.initWindow();
     } else {
         new BrowserWindow({ show: false });
     }
 
     nativeTheme.themeSource = store.get("全局.深色模式");
+
+    if (process.platform === "darwin" && !app.isPackaged) {
+        try {
+            app.dock?.setIcon(join(runPath, "assets/logo/512x512.png"));
+        } catch {}
+    }
 
     // 菜单栏设置
     setMenu();
@@ -866,6 +1052,18 @@ app.whenReady().then(() => {
 
     // 恢复原版行为：启动仅驻留托盘，不强制弹出主窗口
     // createMainWindow({ type: "text", content: "" });
+});
+
+app.on("activate", () => {
+    if (process.platform === "darwin") {
+        toggleMainWindowFromTray();
+    }
+});
+
+app.on("window-all-closed", () => {
+    if (process.platform === "darwin") {
+        return;
+    }
 });
 
 function setTray() {
@@ -881,7 +1079,10 @@ function setTray() {
         tray.setImage(trayIcons.black);
     }
     if (i === "跟随系统" || i === "跟随系统反") {
-        if (isMac) tray.setImage(trayIcons.macTem);
+        if (isMac) {
+            tray.setImage(trayIcons.macTem);
+            return;
+        }
     }
     if (i === "跟随系统") {
         if (nativeTheme.shouldUseDarkColors) {
@@ -1084,28 +1285,46 @@ const clipWindowState = createClipWindowState({
 const getClipWin = () => clipWindowState.getReadyWindow();
 /** 初始化截屏后台窗口 */
 function createClipWindow() {
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const initialSize = isMac
+        ? primaryDisplay.bounds
+        : primaryDisplay.workAreaSize;
     const _clipWindow = new BrowserWindow({
         icon: theIcon,
-        width: screen.getPrimaryDisplay().workAreaSize.width,
-        height: screen.getPrimaryDisplay().workAreaSize.height,
+        ...(isMac
+            ? { x: primaryDisplay.bounds.x, y: primaryDisplay.bounds.y }
+            : {}),
+        width: initialSize.width,
+        height: initialSize.height,
         show: false,
         alwaysOnTop: true,
         transparent: true,
         frame: false,
-        resizable: false,
+        resizable: isMac,
         fullscreenable: false,
         skipTaskbar: true,
         autoHideMenuBar: true,
         movable: false,
         enableLargerThanScreen: true,
         hasShadow: false,
+        ...(isMac ? { acceptFirstMouse: true } : {}),
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            zoomFactor: store.get("全局.缩放") || 1.0,
+            zoomFactor: isMac ? 1.0 : store.get("全局.缩放") || 1.0,
         },
     });
+    if (isMac) {
+        _clipWindow.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+        });
+    }
 
+    if (isMac) {
+        _clipWindow.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+        });
+    }
     _clipWindow.setAlwaysOnTop(true, "screen-saver");
 
     rendererPath(_clipWindow, "capture.html");
@@ -1147,16 +1366,34 @@ function createClipWindow() {
     return _clipWindow;
 }
 
+let macLongScreenshotRunning = false;
+mainOn("mac_long_state", ([running]) => {
+    if (isMac) {
+        macLongScreenshotRunning = Boolean(running);
+    }
+});
+
 mainOn("clip_show", () => {
     console.log(
         "[MAIN] Received clip_show message from renderer, executing fullScreen()",
     );
     fullScreen();
 });
+mainOn("clip_switch_screen", async ([displayId]) => {
+    if (process.platform !== "darwin") return;
+    const targetDisplay = screen
+        .getAllDisplays()
+        .find((d) => d.id === displayId);
+    if (!targetDisplay) return;
+    const win = await getClipWin();
+    win.setBounds(targetDisplay.bounds);
+    win.setAlwaysOnTop(true, "screen-saver");
+});
 mainOn("clip_close", () => {
     exitFullScreen();
 });
 mainOn("clip_ocr", ([img, type]) => {
+    if (isMac) macPendingCaptureEndReason = "ocr";
     createMainWindow({ type: "ocr", content: img, arg0: type });
 });
 mainOn("clip_hide", async () => {
@@ -1204,6 +1441,10 @@ mainOn("trigger_long_screenshot", () => {
         "[BUTTON_SCREENSHOT_CLICK] trigger_long_screenshot IPC received in main process",
     );
     startLongScreenshot("button");
+});
+mainOn("isMacAccessibilityTrusted", () => {
+    if (process.platform !== "darwin") return true;
+    return systemPreferences.isTrustedAccessibilityClient(false);
 });
 
 let nativeCaptureInProgress = false;
@@ -1291,24 +1532,304 @@ async function captureDesktopPhysicalBuffer(): Promise<Buffer | null> {
     return null;
 }
 
+async function ensureMacScreenCapturePermission(
+    forcePrompt = false,
+): Promise<boolean> {
+    if (process.platform !== "darwin") return true;
+    return checkAndGuideMacScreenCapturePermission({
+        platform: process.platform,
+        forcePrompt,
+        getScreenAccessStatus: () =>
+            systemPreferences.getMediaAccessStatus(
+                "screen",
+            ) as MacMediaAccessStatus,
+        probeScreenCaptureRegistration: async () => {
+            await Promise.race([
+                desktopCapturer.getSources({
+                    types: ["screen"],
+                    thumbnailSize: { width: 1, height: 1 },
+                }),
+                sleep(1200),
+            ]);
+        },
+        showGuideDialog: async () => {
+            const res = await dialog.showMessageBox({
+                type: "warning",
+                title: t("需要屏幕录制权限"),
+                message: t("需要屏幕录制权限才能截取屏幕画面"),
+                detail: t(
+                    "请在“系统设置 → 隐私与安全性 → 录屏与系统录音”中勾选 ScreenX，授权后重新触发截图。",
+                ),
+                buttons: [t("打开系统设置"), t("取消")],
+                defaultId: 0,
+                cancelId: 1,
+            });
+            return res.response === 0;
+        },
+        openSystemSettings: (targetUrl) => shell.openExternal(targetUrl),
+    });
+}
+
+async function captureMacDisplaysPhysicalBuffers(): Promise<Record<
+    number,
+    Uint8Array
+> | null> {
+    if (process.platform !== "darwin") return null;
+    const allowed = await ensureMacScreenCapturePermission();
+    if (!allowed) {
+        console.warn(
+            "[MAC_CAPTURE_ABORT] Screen capture permission not granted",
+        );
+        return null;
+    }
+
+    const displays = screen.getAllDisplays();
+    const screenShots = initScreenShots(...screenShotArgs);
+    const shotData = await screenShots(displays);
+    const buffers: Record<number, Uint8Array> = {};
+
+    let suspectedBlankDetail: {
+        reason: string;
+        stdDev: number;
+        edgeRatio: number;
+    } | null = null;
+    const nonSystemWinCount = shotData.window.filter(
+        (w) => w.rect.w >= 120 && w.rect.h >= 80,
+    ).length;
+
+    for (const s of shotData.screen) {
+        try {
+            const captured = await s.capture();
+            const nImg = captured.toNativeImage();
+            if (nImg && !nImg.isEmpty()) {
+                const sz = nImg.getSize();
+                if (sz.width > 0 && sz.height > 0) {
+                    const check = detectSuspectedBlankOrWallpaperFrame(
+                        nImg.toBitmap(),
+                        sz.width,
+                        sz.height,
+                        nonSystemWinCount,
+                    );
+                    if (check.suspected) {
+                        suspectedBlankDetail = {
+                            reason: check.reason,
+                            stdDev: check.stdDev,
+                            edgeRatio: check.edgeRatio,
+                        };
+                    }
+                    buffers[s.id] = nImg.toPNG();
+                }
+            }
+        } catch (err) {
+            console.error(`[MAC_CAPTURE_DISPLAY_ERROR] id=${s.id}`, err);
+        }
+    }
+
+    if (Object.keys(buffers).length === 0) {
+        console.error("[MAC_CAPTURE_ERROR] All displays returned empty image");
+        await ensureMacScreenCapturePermission(true);
+        return null;
+    }
+
+    if (suspectedBlankDetail) {
+        console.warn(
+            `[MAC_CAPTURE_STALE_TCC_SUSPECTED] reason=${suspectedBlankDetail.reason} stdDev=${suspectedBlankDetail.stdDev.toFixed(2)} edgeRatio=${suspectedBlankDetail.edgeRatio.toFixed(4)} nonSystemWinCount=${nonSystemWinCount}`,
+        );
+        const res = await dialog.showMessageBox({
+            type: "warning",
+            title: t("屏幕录制授权可能已失效"),
+            message: t("捕获到空白或无内容画面"),
+            detail: t(
+                "屏幕录制授权可能已失效，请在系统设置中移除 ScreenX 后重新授权并重启应用。",
+            ),
+            buttons: [t("打开系统设置"), t("继续截图")],
+            defaultId: 0,
+            cancelId: 1,
+        });
+        if (res.response === 0) {
+            shell.openExternal(
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+            );
+            return null;
+        }
+    }
+
+    return buffers;
+}
+
 /**
  * 统一截图入口 (按钮、快捷键、托盘共享同一函数)
  */
 let screenshotInProgress = false;
+let screenshotStartedAt = 0;
+
+let macHiddenWindowsBeforeCapture: BrowserWindow[] = [];
+let macPendingCaptureEndReason: MacCaptureEndReason = "cancel";
+
+async function hideMacOwnWindowsForCapture(): Promise<BrowserWindow[]> {
+    if (!isMac) return [];
+    const clipWin = clipWindowState.getWindow();
+    const candidates: MacWindowCandidate[] = [];
+    const winById = new Map<number, BrowserWindow>();
+
+    for (const entry of Object.values(mainWindowL)) {
+        const w = entry?.win;
+        if (w && !w.isDestroyed()) {
+            candidates.push({
+                id: w.id,
+                kind: "editor",
+                visible: w.isVisible(),
+                minimized: w.isMinimized(),
+            });
+            winById.set(w.id, w);
+        }
+    }
+    if (settingWindow && !settingWindow.isDestroyed()) {
+        candidates.push({
+            id: settingWindow.id,
+            kind: "setting",
+            visible: settingWindow.isVisible(),
+            minimized: settingWindow.isMinimized(),
+        });
+        winById.set(settingWindow.id, settingWindow);
+    }
+    for (const [, entry] of dingwindowList.entries()) {
+        const w = entry?.win;
+        if (w && !w.isDestroyed()) {
+            candidates.push({
+                id: w.id,
+                kind: "ding",
+                visible: w.isVisible(),
+                minimized: w.isMinimized(),
+            });
+            winById.set(w.id, w);
+        }
+    }
+    if (clipWin && !clipWin.isDestroyed()) {
+        candidates.push({
+            id: clipWin.id,
+            kind: "clip",
+            visible: clipWin.isVisible(),
+            minimized: clipWin.isMinimized(),
+        });
+    }
+
+    const hideDing = store.get("截屏时隐藏贴图") === true;
+    const idsToHide = selectMacWindowsToHide(candidates, hideDing);
+    if (idsToHide.length === 0) {
+        macHiddenWindowsBeforeCapture = [];
+        return [];
+    }
+
+    const hidden: BrowserWindow[] = [];
+    const waitHidePromises: Promise<void>[] = [];
+    for (const id of idsToHide) {
+        const w = winById.get(id);
+        if (!w || w.isDestroyed() || !w.isVisible()) continue;
+        hidden.push(w);
+        waitHidePromises.push(
+            new Promise<void>((resolve) => {
+                let done = false;
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    resolve();
+                };
+                w.once("hide", finish);
+                setTimeout(finish, 120);
+                w.hide();
+            }),
+        );
+    }
+    macHiddenWindowsBeforeCapture = hidden;
+    macPendingCaptureEndReason = "cancel";
+    await Promise.all(waitHidePromises);
+    // 等待约 2 帧让 WindowServer 完成桌面合成，避免 ScreenX 自身窗口残留在冻结画面中
+    await new Promise((r) => setTimeout(r, 40));
+    console.log(
+        `[MAC_HIDE_OWN_WINDOWS] hiddenCount=${hidden.length} hideDing=${hideDing}`,
+    );
+    return hidden;
+}
+
+function restoreMacHiddenWindows(reason?: MacCaptureEndReason) {
+    if (!isMac) return;
+    const effectiveReason = reason ?? macPendingCaptureEndReason;
+    macPendingCaptureEndReason = "cancel";
+    const toRestore = macHiddenWindowsBeforeCapture.splice(0);
+    if (toRestore.length === 0) return;
+
+    const decision = decideMacWindowRestoreAction(
+        effectiveReason,
+        toRestore.length,
+    );
+    console.log(
+        `[MAC_RESTORE_OWN_WINDOWS] reason=${effectiveReason} count=${toRestore.length} restoreInactive=${decision.restoreInactive} focusEditor=${decision.focusEditor}`,
+    );
+    for (const w of toRestore) {
+        if (w.isDestroyed()) continue;
+        if (
+            decision.focusEditor &&
+            Object.values(mainWindowL).some((e) => e.win === w)
+        ) {
+            w.show();
+            w.focus();
+        } else if (decision.restoreInactive) {
+            w.showInactive();
+        }
+    }
+}
 
 async function startScreenshot(imgPath?: string, source = "unknown") {
+    if (isMac && !imgPath) {
+        const activeClipWin = clipWindowState.getWindow();
+        if (
+            activeClipWin &&
+            !activeClipWin.isDestroyed() &&
+            activeClipWin.isVisible()
+        ) {
+            console.log(
+                `[SCREENSHOT_TOGGLE_CLOSE] source=${source} closing active capture overlay`,
+            );
+            exitFullScreen();
+            return;
+        }
+    }
     if (screenshotInProgress) {
-        console.warn(
-            `[SCREENSHOT_IGNORED] source=${source} reason=in-progress`,
-        );
-        return;
+        if (isMac && Date.now() - screenshotStartedAt > 10000) {
+            console.warn(
+                `[SCREENSHOT_LOCK_RESET] source=${source} resetting stale in-progress lock`,
+            );
+            screenshotInProgress = false;
+        } else {
+            console.warn(
+                `[SCREENSHOT_IGNORED] source=${source} reason=in-progress`,
+            );
+            return;
+        }
     }
     screenshotInProgress = true;
+    screenshotStartedAt = Date.now();
     const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     console.log(`[SCREENSHOT_START] requestId=${requestId} source=${source}`);
     console.log(`[NATIVE_CAPTURE_BEGIN] requestId=${requestId}`);
 
     try {
+        if (!imgPath && process.platform === "darwin") {
+            await hideMacOwnWindowsForCapture();
+            const macBuffers = await captureMacDisplaysPhysicalBuffers();
+            if (!macBuffers) {
+                console.error(`[MAC_CAPTURE_ERROR] requestId=${requestId}`);
+                restoreMacHiddenWindows("cancel");
+                return;
+            }
+            console.log(
+                `[MAC_CAPTURE_SUCCESS] requestId=${requestId} displays=${Object.keys(macBuffers).length}`,
+            );
+            await sendCaptureEvent(undefined, undefined, requestId, macBuffers);
+            return;
+        }
+
         const data = imgPath
             ? await new Promise<Buffer | undefined>((resolve) => {
                   readFile(imgPath, (err, buffer) => {
@@ -1345,6 +1866,30 @@ async function startLongScreenshot(source = "unknown") {
         `[SCREENSHOT_REQUEST] requestId=${requestId} source=${source} type=long`,
     );
     console.log(`[SCREENSHOT_CAPTURE_START] requestId=${requestId}`);
+    if (process.platform === "darwin") {
+        const activeClipWin = clipWindowState.getWindow();
+        if (
+            macLongScreenshotRunning &&
+            activeClipWin &&
+            !activeClipWin.isDestroyed() &&
+            activeClipWin.isVisible()
+        ) {
+            console.log(
+                `[MAC_LONG_STOP_TOGGLE] requestId=${requestId} stopping active long screenshot`,
+            );
+            mainSend(activeClipWin.webContents, "clip_stop_long", []);
+            return;
+        }
+        await hideMacOwnWindowsForCapture();
+        const macBuffers = await captureMacDisplaysPhysicalBuffers();
+        if (!macBuffers) {
+            console.error(`[MAC_CAPTURE_ERROR] requestId=${requestId}`);
+            restoreMacHiddenWindows("cancel");
+            return;
+        }
+        await sendCaptureEvent(undefined, "long", requestId, macBuffers);
+        return;
+    }
     const realBuf = await captureDesktopPhysicalBuffer();
     if (!realBuf) {
         console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
@@ -1360,30 +1905,83 @@ function showPhoto(imgPath?: string) {
     startScreenshot(imgPath, "global-shortcut");
 }
 
-async function fullScreen(requestId?: string) {
-    const nearestScreen = screen.getDisplayNearestPoint(
-        screen.getCursorScreenPoint(),
-    );
+let macActiveCaptureDisplayId: number | undefined;
+
+function verifyAndCorrectMacOverlayBounds(
+    win: BrowserWindow,
+    target: Electron.Rectangle,
+    requestId?: string,
+) {
+    if (!isMac || win.isDestroyed()) return;
+    const actual = win.getBounds();
+    const content = win.getContentBounds();
+    const check = computeMacOverlayBoundsCheck(actual, target);
+    if (!check.ok) {
+        console.warn(
+            `[CLIP_WINDOW_BOUNDS_MISMATCH] requestId=${requestId || "unknown"} actual=${JSON.stringify(actual)} content=${JSON.stringify(content)} target=${JSON.stringify(target)} mismatch=${JSON.stringify(check.mismatch)} -> auto-correcting`,
+        );
+        try {
+            win.setResizable(true);
+            win.setBounds(target, false);
+            win.setContentSize(target.width, target.height);
+        } catch (err) {
+            console.error("[CLIP_WINDOW_BOUNDS_CORRECT_ERROR]", err);
+        }
+    }
+}
+
+async function fullScreen(requestId?: string, targetDisplayId?: number) {
+    const allDisplays = screen.getAllDisplays();
+    const cursorPt = screen.getCursorScreenPoint();
+    const nearestScreen = isMac
+        ? (pickMacTargetDisplay(
+              allDisplays,
+              cursorPt,
+              targetDisplayId ?? macActiveCaptureDisplayId,
+          ) ?? screen.getPrimaryDisplay())
+        : screen.getDisplayNearestPoint(cursorPt);
     console.log(
         `[MAIN] SCREENSHOT_DISPLAY_DETECTED: id=${nearestScreen.id}, bounds=[${nearestScreen.bounds.x},${nearestScreen.bounds.y},${nearestScreen.bounds.width},${nearestScreen.bounds.height}], scaleFactor=${nearestScreen.scaleFactor}`,
     );
     const win = await getClipWin();
 
-    // Windows 平台必须完整设置宽高！
-    win.setBounds({
-        x: nearestScreen.bounds.x,
-        y: nearestScreen.bounds.y,
-        width: nearestScreen.bounds.width,
-        height: nearestScreen.bounds.height,
-    });
+    if (isMac) {
+        macActiveCaptureDisplayId = nearestScreen.id;
+        win.webContents.setZoomFactor(1.0);
+        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        win.setResizable(true);
+        win.setBounds(nearestScreen.bounds, false);
+        win.setAlwaysOnTop(true, "screen-saver");
+        win.show();
+        win.setIgnoreMouseEvents(false);
+        verifyAndCorrectMacOverlayBounds(win, nearestScreen.bounds, requestId);
+        win.focus();
+        setTimeout(() => {
+            if (!win.isDestroyed() && win.isVisible()) {
+                verifyAndCorrectMacOverlayBounds(
+                    win,
+                    nearestScreen.bounds,
+                    requestId,
+                );
+            }
+        }, 60);
+    } else {
+        // Windows 平台必须完整设置宽高！
+        win.setBounds({
+            x: nearestScreen.bounds.x,
+            y: nearestScreen.bounds.y,
+            width: nearestScreen.bounds.width,
+            height: nearestScreen.bounds.height,
+        });
+        win.setAlwaysOnTop(true, "screen-saver");
+        win.show();
+        win.focus();
+    }
     console.log(
         `[CLIP_WINDOW_BOUNDS] requestId=${requestId || "unknown"} bounds=[${nearestScreen.bounds.x},${nearestScreen.bounds.y},${nearestScreen.bounds.width},${nearestScreen.bounds.height}] scaleFactor=${nearestScreen.scaleFactor}`,
     );
-    win.setAlwaysOnTop(true, "screen-saver");
-    win.show();
-    win.focus();
     console.log(
-        `[CLIP_WINDOW_SHOW] requestId=${requestId || "unknown"} bounds=[${win.getBounds().x},${win.getBounds().y},${win.getBounds().width},${win.getBounds().height}], isVisible=${win.isVisible()}, isAlwaysOnTop=${win.isAlwaysOnTop()}`,
+        `[CLIP_WINDOW_SHOW] requestId=${requestId || "unknown"} bounds=[${win.getBounds().x},${win.getBounds().y},${win.getBounds().width},${win.getBounds().height}], contentBounds=[${win.getContentBounds().x},${win.getContentBounds().y},${win.getContentBounds().width},${win.getContentBounds().height}], isVisible=${win.isVisible()}, isAlwaysOnTop=${win.isAlwaysOnTop()}`,
     );
     console.log(`[OVERLAY_VISIBLE] requestId=${requestId || "unknown"}`);
 }
@@ -1392,12 +1990,47 @@ async function sendCaptureEvent(
     data?: Buffer,
     type?: 功能,
     requestId = "req-default",
+    macDisplayBuffers?: Record<number, Uint8Array>,
 ) {
+    if (
+        process.platform === "darwin" &&
+        type === "long" &&
+        macLongScreenshotRunning
+    ) {
+        const activeClipWin = clipWindowState.getWindow();
+        if (
+            activeClipWin &&
+            !activeClipWin.isDestroyed() &&
+            activeClipWin.isVisible()
+        ) {
+            console.log(
+                `[MAC_LONG_STOP_SHORTCUT] requestId=${requestId} stopping active long screenshot`,
+            );
+            mainSend(activeClipWin.webContents, "clip_stop_long", []);
+            return;
+        }
+    }
+    let resolvedMacBuffers = macDisplayBuffers;
+    if (process.platform === "darwin" && !data && !resolvedMacBuffers) {
+        const captured = await captureMacDisplaysPhysicalBuffers();
+        if (!captured) return;
+        resolvedMacBuffers = captured;
+    }
+
     console.log(`[CLIP_WINDOW_CREATE] requestId=${requestId}`);
+
+    const allDisplays = screen.getAllDisplays();
+    const targetDisplay = isMac
+        ? (pickMacTargetDisplay(allDisplays, screen.getCursorScreenPoint()) ??
+          screen.getPrimaryDisplay())
+        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    if (isMac) {
+        macActiveCaptureDisplayId = targetDisplay.id;
+    }
 
     // The overlay must be visible before its renderer receives the image. Its
     // canvas starts transparent, so users never see an uninitialised frame.
-    await fullScreen(requestId);
+    await fullScreen(requestId, targetDisplay.id);
 
     const win = await getClipWin();
     console.log(
@@ -1407,11 +2040,12 @@ async function sendCaptureEvent(
         `[CLIP_IMAGE_INJECT] requestId=${requestId} bufferLength=${data?.length || 0}`,
     );
     mainSend(win?.webContents, "clip_init", [
-        screen.getAllDisplays(),
+        allDisplays,
         data,
-        screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
+        targetDisplay.id,
         type,
         requestId,
+        resolvedMacBuffers,
     ]);
 }
 
@@ -1420,12 +2054,21 @@ function exitFullScreen() {
     const timestamp = new Date().toISOString();
     console.log(`[${timestamp}][MAIN] SCREENSHOT_OVERLAY_CLOSE`);
     const win = clipWindowState.getWindow();
-    if (keepClip) {
+    if (isMac) {
+        macLongScreenshotRunning = false;
+        if (win && !win.isDestroyed()) {
+            win.setIgnoreMouseEvents(false);
+        }
+    }
+    if (shouldKeepClip()) {
         win?.setSimpleFullScreen(false);
         win?.hide();
         clipWindowState.reloadWindow();
     } else {
         clipWindowState.closeWindow();
+    }
+    if (isMac) {
+        restoreMacHiddenWindows();
     }
 }
 
@@ -1438,9 +2081,19 @@ function hideClip() {
 
 /** 快速截屏 */
 async function quickClip() {
+    if (
+        process.platform === "darwin" &&
+        !(await ensureMacScreenCapturePermission())
+    ) {
+        return;
+    }
     const screenShots = initScreenShots(...screenShotArgs);
     for (const c of (await screenShots()).screen) {
         const image: NativeImage = (await c.capture()).toNativeImage();
+        if (process.platform === "darwin" && image.isEmpty()) {
+            await ensureMacScreenCapturePermission(true);
+            return;
+        }
         if (store.get("快速截屏.模式") === "clip") {
             clipboard.writeImage(image);
         } else if (
@@ -1467,9 +2120,18 @@ function checkFile(name: string, baseName = name, n = 1) {
 }
 
 /** 连拍 */
-function lianPai(d = store.get("连拍.间隔"), maxN = store.get("连拍.数")) {
+async function lianPai(
+    d = store.get("连拍.间隔"),
+    maxN = store.get("连拍.数"),
+) {
     const basePath = store.get("快速截屏.路径");
     if (!basePath) return;
+    if (
+        process.platform === "darwin" &&
+        !(await ensureMacScreenCapturePermission())
+    ) {
+        return;
+    }
     const screenShots = initScreenShots(...screenShotArgs);
     const dirPath = checkFile(join(basePath, getFileName()));
     mkdirSync(dirPath, { recursive: true });
@@ -1576,45 +2238,109 @@ mainOn("theme", ([arg1]) => {
 });
 
 mainOn("hotkey", ([type, name, key]) => {
+    const registerShortcut1 = (kName: keyof setting["快捷键"], acc: string) => {
+        return globalShortcut.register(acc, () => {
+            if (kName === "截屏搜索") {
+                console.log(
+                    `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()} key=${acc}`,
+                );
+                startScreenshot(undefined, "global-shortcut");
+            } else {
+                快捷键函数[kName]();
+            }
+        });
+    };
+    const registerShortcut2 = (kName: 功能, acc: string) => {
+        return globalShortcut.register(acc, () => {
+            if (isMac && kName === "long") {
+                startLongScreenshot("global-shortcut");
+            } else {
+                sendCaptureEvent(undefined, kName);
+            }
+        });
+    };
+
     if (type === "快捷键") {
+        // @ts-ignore
+        const oldKey = (store.get(`快捷键.${name}.key`) as string) || "";
         try {
-            try {
-                // @ts-ignore
-                globalShortcut.unregister(store.get(`快捷键.${name}.key`));
-            } catch {}
-            let ok = false;
+            if (oldKey) {
+                try {
+                    globalShortcut.unregister(oldKey);
+                } catch {}
+            }
+            let ok = true;
             if (key) {
-                ok = globalShortcut.register(key, () => {
-                    if (name === "截屏搜索") {
-                        console.log(
-                            `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()}`,
-                        );
-                        startScreenshot(undefined, "global-shortcut");
-                    } else {
-                        快捷键函数[name]();
-                    }
-                });
+                ok = registerShortcut1(name, key);
+                console.log(
+                    `[HOTKEY_UPDATE] 快捷键.${name}: "${oldKey}" -> "${key}" ok=${ok} isRegistered=${globalShortcut.isRegistered(key)}`,
+                );
+            }
+            if (!ok && isMac && oldKey) {
+                try {
+                    registerShortcut1(name, oldKey);
+                } catch (rollbackErr) {
+                    console.error(
+                        `[HOTKEY_ROLLBACK_FAILED] 快捷键.${name} oldKey=${oldKey}`,
+                        rollbackErr,
+                    );
+                }
+            }
+            if (ok && isMac) {
+                // @ts-ignore
+                store.set(`快捷键.${name}.key`, key);
             }
             return key ? ok : true;
         } catch (error) {
+            console.error(`[HOTKEY_UPDATE_ERROR] 快捷键.${name}`, error);
+            if (isMac && oldKey) {
+                try {
+                    registerShortcut1(name, oldKey);
+                } catch {}
+            }
             return false;
         }
     } else {
+        // @ts-ignore
+        const oldKey = (store.get(`全局工具快捷键.${name}`) as string) || "";
         try {
-            try {
-                globalShortcut.unregister(
-                    // @ts-ignore
-                    store.get(`全局工具快捷键.${name}`) as string,
-                );
-            } catch {}
+            if (oldKey) {
+                try {
+                    globalShortcut.unregister(oldKey);
+                } catch {}
+            }
             let ok = true;
             if (key) {
-                ok = globalShortcut.register(key, () => {
-                    sendCaptureEvent(undefined, name);
-                });
+                ok = registerShortcut2(name, key);
+                console.log(
+                    `[HOTKEY_UPDATE] 全局工具快捷键.${name}: "${oldKey}" -> "${key}" ok=${ok} isRegistered=${globalShortcut.isRegistered(key)}`,
+                );
+            }
+            if (!ok && isMac && oldKey) {
+                try {
+                    registerShortcut2(name, oldKey);
+                } catch (rollbackErr) {
+                    console.error(
+                        `[HOTKEY_ROLLBACK_FAILED] 全局工具快捷键.${name} oldKey=${oldKey}`,
+                        rollbackErr,
+                    );
+                }
+            }
+            if (ok && isMac) {
+                // @ts-ignore
+                store.set(`全局工具快捷键.${name}`, key);
             }
             return ok;
         } catch (error) {
+            console.error(
+                `[HOTKEY_UPDATE_ERROR] 全局工具快捷键.${name}`,
+                error,
+            );
+            if (isMac && oldKey) {
+                try {
+                    registerShortcut2(name, oldKey);
+                } catch {}
+            }
             return false;
         }
     }
@@ -1673,7 +2399,14 @@ const dingClickThroughController = createDingClickThroughController({
     unregisterShortcut: (key) => globalShortcut.unregister(key),
     applyIgnoreMouseEvents: (ignore) => {
         for (const [_, win] of dingwindowList.entries()) {
-            win.win.setIgnoreMouseEvents(ignore);
+            if (isMac) {
+                win.win.setIgnoreMouseEvents(
+                    ignore,
+                    ignore ? { forward: true } : undefined,
+                );
+            } else {
+                win.win.setIgnoreMouseEvents(ignore);
+            }
         }
     },
 });
@@ -1707,6 +2440,27 @@ function ding(img: NativeImage) {
     const nowPoint = screen.getCursorScreenPoint();
     const size = img.getSize();
     if (!size.width || !size.height) return;
+    if (isMac) {
+        const disp = screen.getDisplayNearestPoint(nowPoint);
+        const sf = disp.scaleFactor || 1;
+        // macOS Retina 下若剪贴板图像尺寸超过半屏物理分辨率，优先按逻辑尺寸还原再做屏幕边界保护
+        const logicalW =
+            sf > 1 && size.width > disp.bounds.width
+                ? Math.round(size.width / sf)
+                : size.width;
+        const logicalH =
+            sf > 1 && size.height > disp.bounds.height
+                ? Math.round(size.height / sf)
+                : size.height;
+        createDingWindow(
+            nowPoint.x,
+            nowPoint.y,
+            logicalW,
+            logicalH,
+            img.toDataURL(),
+        );
+        return;
+    }
     createDingWindow(
         nowPoint.x,
         nowPoint.y,
@@ -1717,13 +2471,18 @@ function ding(img: NativeImage) {
 }
 
 function createDingWindow(
-    x: number,
-    y: number,
-    w: number,
-    h: number,
+    rawX: number,
+    rawY: number,
+    rawW: number,
+    rawH: number,
     img: string,
     type: "translate" | "ding" = "ding",
 ) {
+    const targetDisplay = screen.getDisplayNearestPoint({ x: rawX, y: rawY });
+    const { x, y, w, h } = clampMacDingBounds(
+        { x: rawX, y: rawY, w: rawW, h: rawH },
+        targetDisplay.bounds,
+    );
     if (dingwindowList.size() === 0) {
         const screenL = screen.getAllDisplays();
         const id = Date.now();
@@ -1737,6 +2496,9 @@ function createDingWindow(
                 autoHideMenuBar: true,
                 enableLargerThanScreen: true, // mac
                 hasShadow: false,
+                ...(isMac
+                    ? { hiddenInMissionControl: true, acceptFirstMouse: true }
+                    : {}),
                 webPreferences: {
                     nodeIntegration: true,
                     contextIsolation: false,
@@ -1771,9 +2533,17 @@ function createDingWindow(
                         type: d.level,
                     });
             });
-            dingWindow.setIgnoreMouseEvents(true);
-
-            dingWindow.setAlwaysOnTop(true, "screen-saver");
+            if (isMac) {
+                dingWindow.setVisibleOnAllWorkspaces(true, {
+                    visibleOnFullScreen: true,
+                });
+                dingWindow.setAlwaysOnTop(true, "screen-saver", 1);
+                dingWindow.setBounds(i.bounds);
+                dingWindow.setIgnoreMouseEvents(true, { forward: true });
+            } else {
+                dingWindow.setIgnoreMouseEvents(true);
+                dingWindow.setAlwaysOnTop(true, "screen-saver");
+            }
         }
         forceDingThrogh();
     } else {
@@ -1787,7 +2557,7 @@ function createDingWindow(
                 w,
                 h,
                 img,
-                "ding",
+                isMac ? type : "ding",
             ]);
         }
     }
@@ -1797,7 +2567,14 @@ function createDingWindow(
 mainOn("dingIgnore", ([v]) => {
     const ignore = dingClickThroughController.resolveIgnore(v);
     for (const [_, win] of dingwindowList.entries()) {
-        win.win.setIgnoreMouseEvents(ignore);
+        if (isMac) {
+            win.win.setIgnoreMouseEvents(
+                ignore,
+                ignore ? { forward: true } : undefined,
+            );
+        } else {
+            win.win.setIgnoreMouseEvents(ignore);
+        }
     }
 });
 
@@ -1859,6 +2636,12 @@ async function createMainWindow(op: MainWinType) {
         height: h,
         minWidth: 400,
         ...baseWinConfig(),
+        ...(isMac
+            ? {
+                  vibrancy: "under-window" as const,
+                  visualEffectState: "followWindow" as const,
+              }
+            : {}),
         titleBarStyle: "hidden",
         titleBarOverlay: {
             color: bg,
@@ -1976,9 +2759,14 @@ function toggleMainWindowFromTray() {
 
 let settingWindow: BrowserWindow | null = null;
 
-async function createSettingWindow() {
+async function createSettingWindow(initialTab?: string) {
     if (settingWindow && !settingWindow.isDestroyed()) {
         settingWindow.focus();
+        if (initialTab) {
+            mainSend(settingWindow.webContents, "settingSelectTab", [
+                initialTab,
+            ]);
+        }
         return;
     }
     settingWindow = new BrowserWindow({
@@ -1986,6 +2774,12 @@ async function createSettingWindow() {
         width: 900,
         height: 700,
         ...baseWinConfig(),
+        ...(isMac
+            ? {
+                  vibrancy: "under-window" as const,
+                  visualEffectState: "followWindow" as const,
+              }
+            : {}),
     });
 
     rendererPath(settingWindow, "setting.html");
@@ -1996,8 +2790,41 @@ async function createSettingWindow() {
 
     settingWindow.webContents.on("did-finish-load", () => {
         settingWindow?.webContents.setZoomFactor(store.get("全局.缩放") || 1.0);
+        if (initialTab && settingWindow && !settingWindow.isDestroyed()) {
+            mainSend(settingWindow.webContents, "settingSelectTab", [
+                initialTab,
+            ]);
+        }
     });
 }
+
+mainOn("openSetting", ([tab]) => {
+    createSettingWindow(tab);
+});
+
+mainOn("macPermissionStatus", () => {
+    if (!isMac) {
+        return { screen: "granted", accessibility: true };
+    }
+    let screenStatus = "unknown";
+    try {
+        screenStatus = systemPreferences.getMediaAccessStatus("screen");
+    } catch {}
+    let accessibility = false;
+    try {
+        accessibility = systemPreferences.isTrustedAccessibilityClient(false);
+    } catch {}
+    return { screen: screenStatus, accessibility };
+});
+
+mainOn("macOpenPrivacySettings", ([kind]) => {
+    if (!isMac) return;
+    const url =
+        kind === "screen"
+            ? "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+    shell.openExternal(url);
+});
 
 async function createHelpWindow() {
     shell.openExternal("https://screenx.jacobscy.xyz/#usage");
@@ -2274,7 +3101,7 @@ function getFileName() {
     ).replace("\\", "");
     const fileName =
         store.get("保存名称.前缀") + saveNameTime + store.get("保存名称.后缀");
-    return fileName;
+    return sanitizeSaveFileName(fileName, process.platform);
 }
 
 /** 提示保存成功 */
@@ -2300,7 +3127,12 @@ mainOn("noti", ([{ title, body }]) => {
 });
 
 mainOn("windowIgnoreMouse", ([arg], e) => {
-    BrowserWindow.fromWebContents(e.sender)?.setIgnoreMouseEvents(arg);
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (isMac) {
+        win?.setIgnoreMouseEvents(arg, arg ? { forward: true } : undefined);
+    } else {
+        win?.setIgnoreMouseEvents(arg);
+    }
 });
 mainOn("windowClose", (_, e) => {
     BrowserWindow.fromWebContents(e.sender)?.close();
@@ -2312,10 +3144,11 @@ mainOn("windowTop", ([top], e) => {
     BrowserWindow.fromWebContents(e.sender)?.setAlwaysOnTop(top);
 });
 mainOn("windowTopest", ([top], e) => {
-    BrowserWindow.fromWebContents(e.sender)?.setAlwaysOnTop(
-        top,
-        "screen-saver",
-    );
+    const win = BrowserWindow.fromWebContents(e.sender);
+    win?.setAlwaysOnTop(top, "screen-saver");
+    if (isMac && top) {
+        win?.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
 });
 mainOn("windowShow", (_, e) => {
     BrowserWindow.fromWebContents(e.sender)?.show();
@@ -2382,6 +3215,8 @@ nativeTheme.on("updated", () => {
     setTray();
 });
 
+const platformShortcutDefaults = getPlatformShortcutDefaults(process.platform);
+
 // 默认设置
 const defaultSetting: setting = {
     首次运行: false,
@@ -2390,13 +3225,13 @@ const defaultSetting: setting = {
     dev: false,
     保留截屏窗口: true,
     语言: { 语言: matchBestLan() },
-    托盘: "彩色",
+    托盘: platformShortcutDefaults.tray,
     快捷键: {
         自动识别: {
-            key: "Alt+V",
+            key: platformShortcutDefaults.globalShortcuts.自动识别,
         },
         截屏搜索: {
-            key: "Alt+C",
+            key: platformShortcutDefaults.globalShortcuts.截屏搜索,
         },
         选中搜索: {},
         剪贴板搜索: {},
@@ -2404,7 +3239,9 @@ const defaultSetting: setting = {
         连拍: { key: "" },
         主页面: {},
         结束广截屏: { key: "" },
-        剪贴板贴图: { key: "Alt+B" },
+        剪贴板贴图: {
+            key: platformShortcutDefaults.globalShortcuts.剪贴板贴图,
+        },
     },
     点击托盘自动截图: process.platform !== "linux",
     全局工具快捷键: {
@@ -2412,7 +3249,7 @@ const defaultSetting: setting = {
         ocr: "",
         open: "",
         ding: "",
-        long: "Alt+Shift+L",
+        long: platformShortcutDefaults.globalToolLong,
         copy: "",
         save: "",
         screens: "",
@@ -2420,7 +3257,7 @@ const defaultSetting: setting = {
     },
     工具快捷键: {
         close: "Escape",
-        ocr: "Enter",
+        ocr: isMac ? "" : "Enter",
         open: "",
         ding: "",
         long: "",
@@ -2484,12 +3321,7 @@ const defaultSetting: setting = {
         高: "",
     },
     主页面快捷键: {
-        搜索: "Ctrl+Shift+S",
-        翻译: "Ctrl+Shift+T",
-        打开链接: "Ctrl+Shift+L",
-        删除换行: "Ctrl+Enter",
-        图片区: "Ctrl+P",
-        关闭: "Ctrl+W",
+        ...platformShortcutDefaults.editorShortcuts,
     },
     其他快捷键: {
         复制颜色: "K",
@@ -2637,6 +3469,8 @@ const defaultSetting: setting = {
     },
     保存名称: { 前缀: "Screenshot-", 时间: "YYYY-MM-DD-HH-mm-ss-S", 后缀: "" },
     框选后默认操作: "no",
+    截图后行为: "copy",
+    截屏时隐藏贴图: false,
     快速截屏: { 模式: "clip", 路径: "" },
     引擎: {
         记忆: {
@@ -2766,31 +3600,32 @@ function versionTrans() {
         }
     }
     if (versionCompare(version, "14.6.4") <= 0) {
-        const ocr = store.get("离线OCR") as unknown as [
-            string,
-            string,
-            string,
-            string,
-        ][];
-        const newOcr: {
-            id: string;
-            name: string;
-            detPath: string;
-            recPath: string;
-            dicPath: string;
-            scripts: string[];
-        }[] = [];
-        for (const i of ocr) {
-            newOcr.push({
-                id: i[0] === "默认" ? "0" : i[0],
-                name: i[0],
-                detPath: i[1],
-                recPath: i[2],
-                dicPath: i[3],
-                scripts: [],
-            });
+        const ocr = store.get("离线OCR") as unknown;
+        if (Array.isArray(ocr) && ocr.some((i) => Array.isArray(i))) {
+            const newOcr: {
+                id: string;
+                name: string;
+                detPath: string;
+                recPath: string;
+                dicPath: string;
+                scripts: string[];
+            }[] = [];
+            for (const i of ocr) {
+                if (Array.isArray(i)) {
+                    newOcr.push({
+                        id: i[0] === "默认" ? "0" : i[0],
+                        name: i[0],
+                        detPath: i[1],
+                        recPath: i[2],
+                        dicPath: i[3],
+                        scripts: [],
+                    });
+                } else if (i && typeof i === "object") {
+                    newOcr.push(i as (typeof newOcr)[number]);
+                }
+            }
+            store.set("离线OCR", newOcr);
         }
-        store.set("离线OCR", newOcr);
         if (store.get("OCR.类型") === "默认") {
             store.set("OCR.类型", "0");
         }
