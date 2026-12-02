@@ -3106,12 +3106,6 @@ function translatorD(
     return promise;
 }
 
-function transSaveHelp() {
-    return a(
-        `https://github.com/xushengfeng/eSearch/blob/${packageJson.version}/docs/use/translate.md#生词本`,
-    ).add("教程帮助");
-}
-
 function textStyle(mh: number) {
     return {
         "field-sizing": "content",
@@ -3138,7 +3132,6 @@ function w文件生词本Dialog(
         addDialog,
         [
             view().add(["路径", ele("br"), filePath]),
-            transSaveHelp(),
             view().add(["模板", ele("br"), template]),
         ],
         () => resolve(null),
@@ -3200,7 +3193,6 @@ function z在线生词本Dialog(
         addDialog,
         [
             name,
-            transSaveHelp(),
             xGroup("y").add([
                 view().add([noI18n("URL"), url, ele("br"), url]),
                 view().add(["请求方式", method, ele("br"), method]),
@@ -3287,10 +3279,8 @@ function hotkey() {
         })
         .on("blur", () => {
             isFocus = false;
-            if (isMac) {
-                typing = 0;
-                keyList.clear();
-            }
+            typing = 0;
+            keyList.clear();
             cvalue((mainKey ?? "").split("+"));
         })
         .on("keydown", (e) => {
@@ -3325,9 +3315,6 @@ function hotkey() {
             if (typing === 0) {
                 i.clear();
                 keyList.clear();
-                if (!isMac) {
-                    ev();
-                }
             }
             typing++;
 
@@ -3336,7 +3323,7 @@ function hotkey() {
             cvalue(Array.from(keyList));
         })
         .on("keyup", (e) => {
-            if (isMac) return;
+            if (isMac || !isFocus) return;
             e.preventDefault();
             const key = jsKey2ele(macKeyFomat(e.key));
             if (!keyList.has(key)) {
@@ -3925,20 +3912,45 @@ function hotkeyX(
     icon: IconType | "" = "",
 ) {
     const h = hotkey();
-    const el = xGroup()
-        .add([icon ? view().add(iconEl(icon)) : "", h])
+    let lastValidKey = "";
+    let tipTimer: ReturnType<typeof setTimeout> | undefined;
+    const tip = txt("", true).style({
+        color: "#e53935",
+        fontSize: "0.8em",
+        display: "none",
+    });
+    const clearTip = () => {
+        if (tipTimer) clearTimeout(tipTimer);
+        tip.sv("").style({ display: "none" });
+    };
+    const row = xGroup().add([icon ? view().add(iconEl(icon)) : "", h]);
+    const el = view("y")
+        .style({ alignItems: "flex-end", gap: "4px" })
+        .add([row, tip])
         .bindGet(() => h.gv)
-        .bindSet((v: string) => h.sv(v));
+        .bindSet((v: string) => {
+            lastValidKey = v ?? "";
+            clearTip();
+            h.sv(lastValidKey);
+        });
     h.on("input", () => {
-        const arg =
+        const nextKey = h.gv;
+        const ok =
             x[1] === "1"
-                ? renderSendSync("hotkey", ["快捷键", x[0], h.gv])
-                : renderSendSync("hotkey", ["快捷键2", x[0], h.gv]);
-        if (arg) {
+                ? renderSendSync("hotkey", ["快捷键", x[0], nextKey])
+                : renderSendSync("hotkey", ["快捷键2", x[0], nextKey]);
+        if (ok) {
+            lastValidKey = nextKey;
+            clearTip();
+            el.el.dispatchEvent(new CustomEvent("input"));
         } else {
-            h.sv("");
+            h.sv(lastValidKey);
+            if (tipTimer) clearTimeout(tipTimer);
+            tip.sv(t("快捷键已被占用或格式无效")).style({ display: "block" });
+            tipTimer = setTimeout(() => {
+                tip.sv("").style({ display: "none" });
+            }, 4000);
         }
-        el.el.dispatchEvent(new CustomEvent("input"));
     });
     return el;
 }

@@ -852,5 +852,11 @@
     "efbc02": "Screen Recording permission may be stale",
     "243ea3": "Captured a blank or empty screen",
     "0134d4": "Screen Recording permission may be invalid after reinstall. Remove ScreenX in System Settings, re-enable it, and restart the app.",
-    "20bbe7": "Continue Anyway"
+    "20bbe7": "Continue Anyway",
+    "5e4b09": "Screenshot failed",
+    "4cc169": "Unable to capture screen, please try again",
+    "225f52": "Failed to encode image, please try again",
+    "06d4c5": "Failed to register shortcut",
+    "37a280": "The following shortcuts may be occupied or invalid: $1",
+    "a3953a": "Shortcut is already in use or invalid"
 }

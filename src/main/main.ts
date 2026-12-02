@@ -95,6 +95,12 @@ import {
     getPlatformShortcutDefaults,
     sanitizeSaveFileName,
 } from "./platform-defaults";
+import {
+    LATEST_META_URLS,
+    RELEASE_PAGE_URL,
+    evaluateLatestUpdate,
+    versionCompare,
+} from "./update-check";
 
 app.setName("ScreenX");
 
@@ -969,6 +975,7 @@ app.whenReady().then(() => {
         }).show();
 
     console.log(`[SHORTCUT_REGISTER_PID] ${process.pid}`);
+    const failedShortcuts: string[] = [];
     const 快捷键 = store.get("快捷键");
     console.log("【快捷键配置】:", JSON.stringify(快捷键));
     for (const [k, m] of typedEntries(快捷键)) {
@@ -997,6 +1004,9 @@ app.whenReady().then(() => {
                 console.log(
                     `[SHORTCUT_REGISTER_RESULT] ${k}: ${keyStr} -> ok=${ok}`,
                 );
+                if (!ok) {
+                    failedShortcuts.push(keyStr);
+                }
                 if (keyStr.toLowerCase() === "alt+c") {
                     console.log(
                         "[SHORTCUT_IS_REGISTERED] Alt+C =",
@@ -1006,8 +1016,9 @@ app.whenReady().then(() => {
             }
         } catch (error) {
             console.error(`【注册快捷键异常】 ${k}:`, error);
-            m.key = "";
-            store.set("快捷键", 快捷键);
+            if (m.key) {
+                failedShortcuts.push(m.key);
+            }
         }
     }
 
@@ -1021,12 +1032,28 @@ app.whenReady().then(() => {
                     sendCaptureEvent(undefined, k as 功能);
                 });
                 console.log(`【注册全局工具快捷键】 ${k}: ${m} -> 结果: ${ok}`);
+                if (!ok) {
+                    failedShortcuts.push(m);
+                }
             }
         } catch (error) {
             console.error(`【注册全局工具快捷键异常】 ${k}:`, error);
-            工具快捷键[k] = "";
-            store.set("全局工具快捷键", 工具快捷键);
+            if (m) {
+                failedShortcuts.push(m);
+            }
         }
+    }
+
+    if (failedShortcuts.length > 0) {
+        const uniqueFailed = Array.from(new Set(failedShortcuts));
+        new Notification({
+            title: `${app.name} ${t("快捷键注册失败")}`,
+            body: t("以下快捷键可能被占用或无效：$1").replace(
+                "$1",
+                uniqueFailed.join(", "),
+            ),
+            icon: join(runPath, "assets/logo/64x64.png"),
+        }).show();
     }
 
     // tmp目录
@@ -1207,7 +1234,7 @@ function feedbackUrl(op?: {
     more?: string;
 }) {
     const url = new URL(
-        "https://github.com/xushengfeng/eSearch/issues/new?assignees=&labels=bug&projects=&template=bug_report.yaml",
+        "https://github.com/Jacob-scy/ScreenX/issues/new?assignees=&labels=bug&projects=&template=bug_report.yaml",
     );
     url.searchParams.append("title", op?.title || "...存在...的错误");
     url.searchParams.append("main", op?.main || "");
@@ -1227,7 +1254,7 @@ function feedbackUrl2(op?: {
     main?: string;
 }) {
     const url = new URL(
-        "https://github.com/xushengfeng/eSearch/issues/new?template=feature_request.yaml&labels=新需求",
+        "https://github.com/Jacob-scy/ScreenX/issues/new?template=feature_request.yaml&labels=新需求",
     );
     if (op?.title) url.searchParams.append("title", op.title);
     url.searchParams.append("main", op?.main || "");
@@ -1449,11 +1476,19 @@ mainOn("isMacAccessibilityTrusted", () => {
 
 let nativeCaptureInProgress = false;
 
-async function captureDesktopPhysicalBuffer(): Promise<Buffer | null> {
+function notifyScreenshotError() {
+    new Notification({
+        title: `${app.name} ${t("截屏失败")}`,
+        body: t("无法获取屏幕画面，请重试"),
+        icon: join(runPath, "assets/logo/64x64.png"),
+    }).show();
+}
+
+async function captureDesktopPhysicalBuffer(): Promise<Buffer | "busy" | null> {
     if (process.platform !== "win32") return null;
     if (nativeCaptureInProgress) {
         console.warn("[NATIVE_CAPTURE_IGNORED] reason=in-progress");
-        return null;
+        return "busy";
     }
     nativeCaptureInProgress = true;
     console.log("[NATIVE_CAPTURE_START]");
@@ -1830,23 +1865,31 @@ async function startScreenshot(imgPath?: string, source = "unknown") {
             return;
         }
 
-        const data = imgPath
-            ? await new Promise<Buffer | undefined>((resolve) => {
-                  readFile(imgPath, (err, buffer) => {
-                      if (err) {
-                          console.error(
-                              `[NATIVE_CAPTURE_ERROR] requestId=${requestId}:`,
-                              err,
-                          );
-                          resolve(undefined);
-                      } else {
-                          resolve(buffer);
-                      }
-                  });
-              })
-            : (await captureDesktopPhysicalBuffer()) || undefined;
+        let data: Buffer | undefined;
+        if (imgPath) {
+            data = await new Promise<Buffer | undefined>((resolve) => {
+                readFile(imgPath, (err, buffer) => {
+                    if (err) {
+                        console.error(
+                            `[NATIVE_CAPTURE_ERROR] requestId=${requestId}:`,
+                            err,
+                        );
+                        resolve(undefined);
+                    } else {
+                        resolve(buffer);
+                    }
+                });
+            });
+        } else {
+            const captured = await captureDesktopPhysicalBuffer();
+            if (captured === "busy") {
+                return;
+            }
+            data = captured || undefined;
+        }
         if (!data) {
             console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
+            notifyScreenshotError();
             return;
         }
         console.log(
@@ -1855,6 +1898,7 @@ async function startScreenshot(imgPath?: string, source = "unknown") {
         await sendCaptureEvent(data, undefined, requestId);
     } catch (error) {
         console.error(`[SCREENSHOT_ERROR] requestId=${requestId}`, error);
+        notifyScreenshotError();
     } finally {
         screenshotInProgress = false;
     }
@@ -1890,15 +1934,24 @@ async function startLongScreenshot(source = "unknown") {
         await sendCaptureEvent(undefined, "long", requestId, macBuffers);
         return;
     }
-    const realBuf = await captureDesktopPhysicalBuffer();
-    if (!realBuf) {
-        console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
-        return;
+    try {
+        const realBuf = await captureDesktopPhysicalBuffer();
+        if (realBuf === "busy") {
+            return;
+        }
+        if (!realBuf) {
+            console.error(`[NATIVE_CAPTURE_ERROR] requestId=${requestId}`);
+            notifyScreenshotError();
+            return;
+        }
+        console.log(
+            `[SCREENSHOT_CAPTURE_SUCCESS] requestId=${requestId} size=${realBuf.length} bytes (native captured)`,
+        );
+        await sendCaptureEvent(realBuf, "long", requestId);
+    } catch (error) {
+        console.error(`[SCREENSHOT_ERROR] requestId=${requestId}`, error);
+        notifyScreenshotError();
     }
-    console.log(
-        `[SCREENSHOT_CAPTURE_SUCCESS] requestId=${requestId} size=${realBuf.length} bytes (native captured)`,
-    );
-    sendCaptureEvent(realBuf, "long", requestId);
 }
 
 function showPhoto(imgPath?: string) {
@@ -2237,113 +2290,96 @@ mainOn("theme", ([arg1]) => {
     store.set("全局.深色模式", arg1);
 });
 
-mainOn("hotkey", ([type, name, key]) => {
-    const registerShortcut1 = (kName: keyof setting["快捷键"], acc: string) => {
-        return globalShortcut.register(acc, () => {
-            if (kName === "截屏搜索") {
-                console.log(
-                    `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()} key=${acc}`,
-                );
-                startScreenshot(undefined, "global-shortcut");
-            } else {
-                快捷键函数[kName]();
+function registerHotkeyWithRollback(
+    label: string,
+    oldKey: string,
+    nextKey: string,
+    cb: () => void,
+): boolean {
+    if (oldKey) {
+        try {
+            globalShortcut.unregister(oldKey);
+        } catch (unregError) {
+            console.warn(
+                `[HOTKEY_UNREGISTER_WARN] ${label} (${oldKey}):`,
+                unregError,
+            );
+        }
+    }
+    if (!nextKey) {
+        return true;
+    }
+    let ok = false;
+    try {
+        ok = globalShortcut.register(nextKey, cb);
+    } catch (error) {
+        console.error(`[HOTKEY_REGISTER_ERROR] ${label} (${nextKey}):`, error);
+        ok = false;
+    }
+    if (ok) {
+        return true;
+    }
+    console.warn(`[HOTKEY_REGISTER_CONFLICT] ${label}: ${nextKey}`);
+    if (oldKey && oldKey !== nextKey) {
+        try {
+            const restored = globalShortcut.register(oldKey, cb);
+            if (!restored) {
+                console.error(`[HOTKEY_ROLLBACK_FAILED] ${label}: ${oldKey}`);
             }
-        });
-    };
-    const registerShortcut2 = (kName: 功能, acc: string) => {
-        return globalShortcut.register(acc, () => {
-            if (isMac && kName === "long") {
-                startLongScreenshot("global-shortcut");
-            } else {
-                sendCaptureEvent(undefined, kName);
-            }
-        });
-    };
+        } catch (rollbackError) {
+            console.error(
+                `[HOTKEY_ROLLBACK_ERROR] ${label} (${oldKey}):`,
+                rollbackError,
+            );
+        }
+    }
+    return false;
+}
 
+mainOn("hotkey", ([type, name, key]) => {
     if (type === "快捷键") {
         // @ts-ignore
         const oldKey = (store.get(`快捷键.${name}.key`) as string) || "";
-        try {
-            if (oldKey) {
-                try {
-                    globalShortcut.unregister(oldKey);
-                } catch {}
-            }
-            let ok = true;
-            if (key) {
-                ok = registerShortcut1(name, key);
-                console.log(
-                    `[HOTKEY_UPDATE] 快捷键.${name}: "${oldKey}" -> "${key}" ok=${ok} isRegistered=${globalShortcut.isRegistered(key)}`,
-                );
-            }
-            if (!ok && isMac && oldKey) {
-                try {
-                    registerShortcut1(name, oldKey);
-                } catch (rollbackErr) {
-                    console.error(
-                        `[HOTKEY_ROLLBACK_FAILED] 快捷键.${name} oldKey=${oldKey}`,
-                        rollbackErr,
+        const ok = registerHotkeyWithRollback(
+            `快捷键.${name}`,
+            oldKey,
+            key,
+            () => {
+                if (name === "截屏搜索") {
+                    console.log(
+                        `[REAL_ALT_C_KEYDOWN] ${new Date().toISOString()}`,
                     );
+                    startScreenshot(undefined, "global-shortcut");
+                } else {
+                    快捷键函数[name]();
                 }
-            }
-            if (ok && isMac) {
-                // @ts-ignore
-                store.set(`快捷键.${name}.key`, key);
-            }
-            return key ? ok : true;
-        } catch (error) {
-            console.error(`[HOTKEY_UPDATE_ERROR] 快捷键.${name}`, error);
-            if (isMac && oldKey) {
-                try {
-                    registerShortcut1(name, oldKey);
-                } catch {}
-            }
-            return false;
+            },
+        );
+        if (ok && isMac) {
+            // @ts-ignore
+            store.set(`快捷键.${name}.key`, key);
         }
-    } else {
-        // @ts-ignore
-        const oldKey = (store.get(`全局工具快捷键.${name}`) as string) || "";
-        try {
-            if (oldKey) {
-                try {
-                    globalShortcut.unregister(oldKey);
-                } catch {}
-            }
-            let ok = true;
-            if (key) {
-                ok = registerShortcut2(name, key);
-                console.log(
-                    `[HOTKEY_UPDATE] 全局工具快捷键.${name}: "${oldKey}" -> "${key}" ok=${ok} isRegistered=${globalShortcut.isRegistered(key)}`,
-                );
-            }
-            if (!ok && isMac && oldKey) {
-                try {
-                    registerShortcut2(name, oldKey);
-                } catch (rollbackErr) {
-                    console.error(
-                        `[HOTKEY_ROLLBACK_FAILED] 全局工具快捷键.${name} oldKey=${oldKey}`,
-                        rollbackErr,
-                    );
-                }
-            }
-            if (ok && isMac) {
-                // @ts-ignore
-                store.set(`全局工具快捷键.${name}`, key);
-            }
-            return ok;
-        } catch (error) {
-            console.error(
-                `[HOTKEY_UPDATE_ERROR] 全局工具快捷键.${name}`,
-                error,
-            );
-            if (isMac && oldKey) {
-                try {
-                    registerShortcut2(name, oldKey);
-                } catch {}
-            }
-            return false;
-        }
+        return ok;
     }
+    // @ts-ignore
+    const oldKey = (store.get(`全局工具快捷键.${name}`) as string) || "";
+    const ok = registerHotkeyWithRollback(
+        `全局工具快捷键.${name}`,
+        oldKey,
+        key,
+        () => {
+            if (isMac && name === "long") {
+                startLongScreenshot("global-shortcut");
+            } else {
+                sendCaptureEvent(undefined, name);
+            }
+        },
+    );
+    if (ok && isMac) {
+        // @ts-ignore
+        store.set(`全局工具快捷键.${name}`, key);
+    }
+    return ok;
 });
 
 // 长截屏
@@ -3632,22 +3668,6 @@ function versionTrans() {
     }
 }
 
-function versionCompare(v1: string, v2: string) {
-    const v1Arr = v1.split("-")[0].split(".");
-    const v2Arr = v2.split("-")[0].split(".");
-    for (let i = 0; i < v1Arr.length; i++) {
-        const a = Number(v1Arr.at(i) ?? 0);
-        const b = Number(v2Arr.at(i) ?? 0);
-        if (a > b) {
-            return 1;
-        }
-        if (a < b) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
 function githubPath(url: string): {
     type: GithubUrlType;
     path: string;
@@ -3690,44 +3710,45 @@ function githubUrl(_path: string, _type: GithubUrlType | "auto" = "auto") {
 
 mainOn("githubUrl", ([p, t]) => githubUrl(p, t));
 
-function checkUpdate(s手动检查?: boolean) {
-    const version = store.get("设置版本");
-    const m = store.get("更新.模式");
-    fetch("https://api.github.com/repos/xushengfeng/eSearch/releases")
-        .then((v) => v.json())
-        .then((re) => {
-            const isDev =
-                version.includes("beta") ||
-                version.includes("alpha") ||
-                m === "dev";
-            // @ts-expect-error
-            const first = re.find((r) =>
-                isDev ? true : !r.draft && !r.prerelease,
-            );
-            let update = false;
-            const firstName = first.name;
-            if (m === "dev") {
-                if (firstName !== version) update = true;
-            } else if (m === "小版本" || s手动检查) {
-                if (versionCompare(firstName, version) > 0) update = true;
-            } else {
-                if (
-                    versionCompare(
-                        firstName.split(".").at(0)!,
-                        version.split(".").at(0)!,
-                    ) > 0
-                )
-                    update = true;
+async function fetchLatestMetadata(): Promise<unknown> {
+    let lastError: unknown;
+    for (const endpoint of LATEST_META_URLS) {
+        try {
+            const res = await fetch(endpoint);
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status}`);
             }
-            if (store.get("更新.忽略版本") !== firstName)
-                if (update) {
-                    showVersion({
-                        v: first.name,
-                        url: first.html_url,
-                    });
-                } else if (s手动检查) {
-                    showVersion();
-                }
+            return await res.json();
+        } catch (error) {
+            lastError = error;
+        }
+    }
+    throw lastError ?? new Error("Failed to fetch latest.json");
+}
+
+function checkUpdate(s手动检查?: boolean) {
+    const version = app.getVersion();
+    const m = store.get("更新.模式");
+    fetchLatestMetadata()
+        .then((re) => {
+            const decision = evaluateLatestUpdate(re, {
+                currentVersion: version,
+                mode: m,
+                ignoreVersion: store.get("更新.忽略版本"),
+                manual: s手动检查,
+            });
+            if (decision.status === "invalid") {
+                if (s手动检查) showVersion("err");
+                return;
+            }
+            if (decision.status === "update") {
+                showVersion({
+                    v: decision.version,
+                    url: decision.url,
+                });
+            } else if (decision.status === "up-to-date" && s手动检查) {
+                showVersion();
+            }
         })
         .catch(() => {
             if (s手动检查) showVersion("err");
@@ -3737,7 +3758,7 @@ function checkUpdate(s手动检查?: boolean) {
 function showVersion(arg?: { v: string; url: string } | "err") {
     let title = "";
     let b = "";
-    let url = "https://screenx.jacobscy.xyz/release";
+    let url = RELEASE_PAGE_URL;
     if (arg) {
         if (arg === "err") {
             title = t("无法检查更新");
