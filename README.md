@@ -58,19 +58,25 @@ ScreenX 深度专注于极简、稳定、快速的日常屏幕信息提取工作
 
 ## 下载与安装指南
 
+> **当前发布状态（截至 2026-12-15）**：macOS 包已上线并公布 SHA-256；Windows 安装版、便携版与源码归档包暂未上线，相关下载链接暂不可用，恢复后另行公布。
+
 ### 1. Windows 官方安装版 (Setup Installer)
 - **推荐普通桌面用户使用**。
 - 下载 `ScreenX-Setup-1.0.0.exe`，双击运行，跟随安装向导完成安装。
 - 自动创建桌面与开始菜单快捷方式，支持系统标准卸载（「设置」->「应用」->「安装的应用」）。
+- **当前状态**：Windows 发布物暂未上线（截至 2026-12-15），链接暂不可用。
 
 ### 2. Windows 绿色便携版 (Portable ZIP)
 - **适合免安装、U 盘随身携带或企业临时测试**。
 - 下载 `ScreenX-1.0.0-win.zip`，解压至任意本地目录。
 - 双击运行解压目录内的 `ScreenX.exe` 即可即开即用，运行时数据隔离，移除时直接删除文件夹即可。
+- **当前状态**：随 Windows 发布物一并延后上线（截至 2026-12-15），链接暂不可用。
 
-### 3. macOS 版 (Apple Silicon arm64 DMG)
+### 3. macOS 版 (Apple Silicon arm64)
 - **支持芯片**：Apple Silicon（M1 / M2 / M3 / M4，`arm64`）。
-- **安装步骤**：打开 `ScreenX-1.0.0-mac-arm64.dmg`，将 `ScreenX.app` 拖入 `Applications`（应用程序）目录。
+- **安装包**：`ScreenX-1.0.0-mac-arm64.zip`（约 176 MB，已上线）。
+- **SHA-256**：`5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a`（亦见 [`release-site/SHA256SUMS.txt`](release-site/SHA256SUMS.txt)）
+- **安装步骤**：解压后将 `ScreenX.app` 拖入 `Applications`（应用程序）目录。
 - **未公证首次打开说明**（当前安装包采用本地 ad-hoc 签名，未经过 Apple Developer 公证）：
   - **方式一（终端一键放行，推荐）**：拖入应用程序目录后在终端执行：
     ```bash
@@ -87,11 +93,11 @@ ScreenX 深度专注于极简、稳定、快速的日常屏幕信息提取工作
 ## 公网端点与分发体系
 
 - **官方产品网站**: [https://screenx.jacobscy.xyz/](https://screenx.jacobscy.xyz/)
-- **版本发布与校验**: [https://screenx.jacobscy.xyz/release](https://screenx.jacobscy.xyz/release)
-- **隐私与数据说明**: [https://screenx.jacobscy.xyz/privacy](https://screenx.jacobscy.xyz/privacy)
-- **文件下载 CDN**: [https://download.jacobscy.xyz/](https://download.jacobscy.xyz/)
+- **版本发布与校验**: [https://screenx.jacobscy.xyz/release.html](https://screenx.jacobscy.xyz/release.html)
+- **隐私与数据说明**: [https://screenx.jacobscy.xyz/privacy.html](https://screenx.jacobscy.xyz/privacy.html)
+- **文件下载站（自建 nginx 静态分发）**: [https://download.jacobscy.xyz/](https://download.jacobscy.xyz/)
 - **个人导航门户**: [https://nav.jacobscy.xyz/](https://nav.jacobscy.xyz/)
-- **最新元数据 API**: [https://download.jacobscy.xyz/latest.json](https://download.jacobscy.xyz/latest.json)
+- **最新元数据 API**: [https://download.jacobscy.xyz/screenx/latest.json](https://download.jacobscy.xyz/screenx/latest.json)
 
 ---
 
@@ -105,8 +111,9 @@ ScreenX/
 │   ├── renderer/           # 前端渲染进程 (编辑器、OCR 界面、翻译面板、贴图)
 │   └── ShareTypes.d.ts     # 跨进程强类型定义
 ├── release/                # 构建输出目录与 SHA-256 校验清单
-├── release-site/           # 静态产品发布站 (Cloudflare Pages 源码)
-├── scripts/                # 构建、打包、R2 同步与网站部署脚本
+├── release-site/           # 静态产品发布站（由 deploy-site/ 的 nginx 容器托管）
+├── deploy-site/            # 站点与下载站的 nginx / compose 部署配置
+├── scripts/                # 构建、打包、站点检查与（历史）发布脚本
 ├── docs/                   # 架构设计、部署规范与排障指南 (DEPLOY.md, PUBLIC_RELEASE.md)
 ├── package.json
 └── electron-builder.config.js

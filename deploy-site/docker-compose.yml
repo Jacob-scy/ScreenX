@@ -1,0 +1,48 @@
+# ScreenX 站点与下载站部署（nginx + docker compose）
+#
+# 说明：
+# - web      官网静态站，宿主机把 release-site/ 挂进容器，127.0.0.1:<SCREENX_WEB_PORT>
+# - download 下载站，宿主机把下载目录挂进容器，127.0.0.1:<SCREENX_DOWNLOAD_PORT>
+# - 两个服务都只监听回环地址，由宿主机 nginx / 反向代理对外提供域名与 TLS
+#
+# 端口与下载目录均可通过环境变量覆盖（默认值即生产取值）：
+#   SCREENX_WEB_PORT=8090
+#   SCREENX_DOWNLOAD_PORT=8091
+#   SCREENX_DOWNLOADS_DIR=$HOME/devlab/public-downloads
+#
+# 本地隔离验证时务必用独立项目名与独立端口，避免影响生产容器：
+#   SCREENX_WEB_PORT=18090 SCREENX_DOWNLOAD_PORT=18091 \
+#     docker compose -p screenx-sites-preview up -d
+
+name: screenx-sites
+
+services:
+  screenx-web:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SCREENX_WEB_PORT:-8090}:80"
+    volumes:
+      - ../release-site:/usr/share/nginx/html:ro
+      - ./web.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  screenx-download:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SCREENX_DOWNLOAD_PORT:-8091}:80"
+    volumes:
+      - ${SCREENX_DOWNLOADS_DIR:-${HOME}/devlab/public-downloads}:/usr/share/nginx/files:ro
+      - ./download.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
