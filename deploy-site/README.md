@@ -54,6 +54,24 @@ docker run --rm --entrypoint nginx -v "$PWD/web.conf":/etc/nginx/conf.d/default.
 docker run --rm --entrypoint nginx -v "$PWD/download.conf":/etc/nginx/conf.d/default.conf:ro nginx:alpine -t
 ```
 
+## 回归检查
+
+改动站点或部署配置后，先跑这两组检查（在仓库根目录执行）：
+
+```bash
+# 静态检查：配置关键指令、内部链接/锚点、平台与托管口径、scroll-margin、移动导航、校验和一致性
+node scripts/check-release-site.mjs
+
+# 运行时检查（需本机有 electron，即仓库依赖装好）：390px 布局与交互、锚点遮挡、hash 与后退、复制按钮
+pnpm run check:site:layout
+
+# 两组一起跑
+pnpm run check:site:all
+```
+
+`check-release-site.mjs` 零依赖，可放进任意 CI；`check-release-site-layout.mjs` 会真实渲染页面并测量布局，
+运行到剪贴板用例时会短暂显示一个 390×844 的窗口（浏览器要求文档处于焦点才能写剪贴板）。
+
 ## 下载站目录约定
 
 ```text

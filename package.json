@@ -20,6 +20,9 @@
         "test": "vitest run",
         "diagnose:screenshot": "electron scripts/diagnose_screenshot.js",
         "build:release": "node scripts/build-release.js",
+        "check:site": "node scripts/check-release-site.mjs",
+        "check:site:layout": "electron scripts/check-release-site-layout.mjs",
+        "check:site:all": "node scripts/check-release-site.mjs && electron scripts/check-release-site-layout.mjs",
         "deploy:site": "node scripts/deploy-site.js",
         "publish:r2": "node scripts/publish-r2.js",
         "release": "pnpm run build:release && pnpm run publish:r2 && pnpm run deploy:site"
