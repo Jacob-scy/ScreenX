@@ -38,7 +38,7 @@
                 <a href="/privacy.html" class="nav-link">隐私说明</a>
             </nav>
             <div class="nav-actions">
-                <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-Setup-1.0.0.exe" class="btn btn-sm btn-primary">下载安装包</a>
+                <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-mac-arm64.zip" class="btn btn-sm btn-primary">下载 macOS 包</a>
             </div>
             <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="nav-menu" aria-expanded="false" aria-label="打开导航菜单">
                 <span class="nav-toggle-bar"></span>
@@ -80,27 +80,33 @@
             </ul>
 
             <h2>三、下载与分发文件</h2>
+            <p style="font-size: 0.9rem; color: #fbbf24; margin: 0 0 8px;">
+                ⚠️ 本轮仅 macOS 包已上线；Windows 安装包、绿色便携版与源码归档包暂未上线（截至 2026-12-15），下列 Windows 链接暂不可用，恢复后另行公布。
+            </p>
             <div class="specs-box" style="margin: 20px 0;">
                 <ul class="specs-list">
                     <li>
                         <strong>官方安装包：</strong>
                         <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-Setup-1.0.0.exe" class="link" target="_blank" rel="noopener noreferrer">ScreenX-Setup-1.0.0.exe</a>
-                        <span style="color: var(--text-muted); font-size: 0.85rem;">(约 224.5 MB，推荐普通用户下载，带桌面快捷方式与卸载向导)</span>
+                        <span class="hash-tag">暂不可用</span>
+                        <span style="color: var(--text-muted); font-size: 0.85rem;">(约 224.5 MB，带桌面快捷方式与卸载向导；Windows 发布物待重新打包后上线)</span>
                     </li>
                     <li>
                         <strong>绿色便携版：</strong>
                         <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-win.zip" class="link" target="_blank" rel="noopener noreferrer">ScreenX-1.0.0-win.zip</a>
-                        <span style="color: var(--text-muted); font-size: 0.85rem;">(约 210.9 MB，解压即用，适合免安装体验)</span>
+                        <span class="hash-tag">暂不可用</span>
+                        <span style="color: var(--text-muted); font-size: 0.85rem;">(约 210.9 MB，解压即用；随 Windows 发布物一并延后上线)</span>
                     </li>
                     <li>
                         <strong>GPL 纯净源码包：</strong>
                         <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-source.zip" class="link" target="_blank" rel="noopener noreferrer">ScreenX-1.0.0-source.zip</a>
-                        <span style="color: var(--text-muted); font-size: 0.85rem;">(约 32.4 MB，严格剔除构建缓存的合规完整源码归档)</span>
+                        <span class="hash-tag">暂不可用</span>
+                        <span style="color: var(--text-muted); font-size: 0.85rem;">(约 32.4 MB，合规完整源码归档；随 Windows 发布物一并延后上线)</span>
                     </li>
                     <li>
                         <strong>macOS 包 (Apple Silicon)：</strong>
                         <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-mac-arm64.zip" class="link" target="_blank" rel="noopener noreferrer">ScreenX-1.0.0-mac-arm64.zip</a>
-                        <span style="color: #fbbf24; font-size: 0.85rem;">(尚未上传至下载站，截至 2026-12-15 该链接不可用；SHA-256 待上传后公布)</span>
+                        <span style="color: #34d399; font-size: 0.85rem;">(约 176 MB，已上线；未签名未公证，首次打开需按住 Control 点击图标选「打开」)</span>
                     </li>
                     <li>
                         <strong>版本元数据 API：</strong>
@@ -112,27 +118,33 @@
 
             <h2>四、文件完整性校验 (SHA-256)</h2>
             <p>为保障下载文件的完整性，防止因网络传输损坏或篡改，建议在下载后比对对应的 SHA-256 哈希值：</p>
+            <p style="font-size: 0.9rem; color: #fbbf24; margin: 0 0 12px;">
+                ⚠️ 下列三项 Windows 产物当前不可下载（截至 2026-12-15），其哈希为原发布物的校验值，保留供文件恢复上线后核对；macOS 包已上线，其哈希可直接使用。
+            </p>
 
             <div class="checksum-box" id="checksum">
                 <div class="hash-row">
                     <span class="hash-val" data-hash>d7c94709408f765ee853aa6943bd057ea1ad32346c5bcb7f26e88d07460f9446</span>
                     <span class="hash-file">ScreenX-Setup-1.0.0.exe</span>
+                    <span class="hash-tag">当前不可下载</span>
                     <button class="hash-copy" type="button" data-copy-hash="d7c94709408f765ee853aa6943bd057ea1ad32346c5bcb7f26e88d07460f9446">复制</button>
                 </div>
                 <div class="hash-row">
                     <span class="hash-val" data-hash>e8fbdd5001839910b90d1e4d679ddc3ccd1fcbd7f3ad385985f30736240b6f72</span>
                     <span class="hash-file">ScreenX-1.0.0-win.zip</span>
+                    <span class="hash-tag">当前不可下载</span>
                     <button class="hash-copy" type="button" data-copy-hash="e8fbdd5001839910b90d1e4d679ddc3ccd1fcbd7f3ad385985f30736240b6f72">复制</button>
                 </div>
                 <div class="hash-row">
                     <span class="hash-val" data-hash>12105c84bae213b4dda2429fbde138f92ef8089d808c920b61d33a8de429b4df</span>
                     <span class="hash-file">ScreenX-1.0.0-source.zip</span>
+                    <span class="hash-tag">当前不可下载</span>
                     <button class="hash-copy" type="button" data-copy-hash="12105c84bae213b4dda2429fbde138f92ef8089d808c920b61d33a8de429b4df">复制</button>
                 </div>
-                <div class="hash-row hash-row--pending">
-                    <span class="hash-val">待上传后公布</span>
+                <div class="hash-row">
+                    <span class="hash-val" data-hash>5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a</span>
                     <span class="hash-file">ScreenX-1.0.0-mac-arm64.zip</span>
-                    <button class="hash-copy" type="button" disabled title="文件尚未上传，暂无校验和">复制</button>
+                    <button class="hash-copy" type="button" data-copy-hash="5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a">复制</button>
                 </div>
             </div>
 
@@ -140,7 +152,7 @@
                 校验方式（下载完成后在对应系统执行）：<br>
                 Windows PowerShell：<code>Get-FileHash &lt;下载的文件路径&gt; -Algorithm SHA256</code><br>
                 macOS 终端：<code>shasum -a 256 &lt;下载的文件路径&gt;</code><br>
-                结果应与上方哈希完全一致（大小写不敏感）。macOS 包尚未上传，故暂不提供其校验和，上传后会在此补登。
+                结果应与上方哈希完全一致（大小写不敏感）。Windows 三项产物恢复上线后可直接用保留的哈希核对，若重新打包导致文件变化，届时会同步更新本页与 <code>SHA256SUMS.txt</code>。
             </p>
 
             <h2>五、开源合规与上游归属</h2>

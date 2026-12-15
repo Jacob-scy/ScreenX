@@ -219,6 +219,49 @@ body {
     padding: 6px 12px;
 }
 
+/* 已上线状态：与不可用时的琥珀提示同形，仅换色 */
+.download-status--ok {
+    color: #34d399;
+    background: rgba(52, 211, 153, 0.08);
+    border-color: rgba(52, 211, 153, 0.25);
+}
+
+/* 下载区内的哈希行（首页 macOS 包校验值） */
+.download-hash-row {
+    width: 100%;
+    max-width: 720px;
+    justify-content: center;
+    gap: 6px 10px;
+}
+
+.download-hash-row .hash-val {
+    flex: 1 1 100%;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    line-height: 1.5;
+    color: #38bdf8;
+    text-align: center;
+}
+
+.download-hash-row .hash-file {
+    flex: none;
+}
+
+/* 子链接后的轻量不可用标记 */
+.unavailable-tag {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-style: normal;
+    font-weight: 600;
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.28);
+    vertical-align: 1px;
+}
+
 /* 按钮规范 */
 .btn {
     display: inline-flex;
@@ -972,9 +1015,17 @@ body {
     cursor: not-allowed;
 }
 
-.hash-row--pending .hash-val {
-    color: var(--text-muted);
-    font-weight: 500;
+/* 校验区内“文件当前不可下载”的轻量标记 */
+.hash-tag {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-family: var(--font-sans);
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.1);
+    border: 1px solid rgba(245, 158, 11, 0.26);
 }
 
 /* 文章正文页面排版 (release.html / privacy.html) */

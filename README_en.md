@@ -60,15 +60,24 @@ Through deliberate architectural streamlining and system-level hardening, Screen
 
 ## Download & Installation
 
+> **Release status (as of 2026-12-15)**: the macOS build is live with its SHA-256 published; the Windows installer, portable build and source archive are not online yet, so those links are temporarily unavailable.
+
 ### 1. Official Installer (Setup)
 - **Recommended for general Windows users**.
 - Download `ScreenX-Setup-1.0.0.exe`, launch the installer, and follow the wizard.
 - Creates Desktop and Start Menu shortcuts, and supports standard Windows uninstallation.
+- **Status**: Windows builds are not online yet (as of 2026-12-15); the link is currently unavailable.
 
 ### 2. Portable Edition (ZIP)
 - **Zero-installation, suitable for USB flash drives and portable environments**.
 - Download `ScreenX-1.0.0-win.zip` and extract to any local folder.
 - Run `ScreenX.exe` directly. Self-contained runtime data isolation; simply delete the directory to remove.
+- **Status**: delayed together with the Windows builds (as of 2026-12-15); the link is currently unavailable.
+
+### 3. macOS (Apple Silicon, arm64)
+- **Package**: `ScreenX-1.0.0-mac-arm64.zip` (~176 MB, available).
+- **SHA-256**: `5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a`
+- **Install**: unzip and drag `ScreenX.app` into `Applications`.
 
 ---
 
@@ -77,9 +86,9 @@ Through deliberate architectural streamlining and system-level hardening, Screen
 - **Official Website**: [https://screenx.jacobscy.xyz/](https://screenx.jacobscy.xyz/)
 - **Releases & Checksums**: [https://screenx.jacobscy.xyz/release.html](https://screenx.jacobscy.xyz/release.html)
 - **Privacy Policy**: [https://screenx.jacobscy.xyz/privacy.html](https://screenx.jacobscy.xyz/privacy.html)
-- **Download CDN**: [https://download.jacobscy.xyz/](https://download.jacobscy.xyz/)
+- **Download host (self-hosted nginx)**: [https://download.jacobscy.xyz/](https://download.jacobscy.xyz/)
 - **Personal Navigation**: [https://nav.jacobscy.xyz/](https://nav.jacobscy.xyz/)
-- **Latest Metadata API**: [https://download.jacobscy.xyz/latest.json](https://download.jacobscy.xyz/latest.json)
+- **Latest Metadata API**: [https://download.jacobscy.xyz/screenx/latest.json](https://download.jacobscy.xyz/screenx/latest.json)
 
 ---
 
