@@ -87,11 +87,11 @@ ScreenX 深度专注于极简、稳定、快速的日常屏幕信息提取工作
 ## 公网端点与分发体系
 
 - **官方产品网站**: [https://screenx.jacobscy.xyz/](https://screenx.jacobscy.xyz/)
-- **版本发布与校验**: [https://screenx.jacobscy.xyz/release](https://screenx.jacobscy.xyz/release)
-- **隐私与数据说明**: [https://screenx.jacobscy.xyz/privacy](https://screenx.jacobscy.xyz/privacy)
+- **版本发布与校验**: [https://screenx.jacobscy.xyz/release.html](https://screenx.jacobscy.xyz/release.html)
+- **隐私与数据说明**: [https://screenx.jacobscy.xyz/privacy.html](https://screenx.jacobscy.xyz/privacy.html)
 - **文件下载 CDN**: [https://download.jacobscy.xyz/](https://download.jacobscy.xyz/)
 - **个人导航门户**: [https://nav.jacobscy.xyz/](https://nav.jacobscy.xyz/)
-- **最新元数据 API**: [https://download.jacobscy.xyz/latest.json](https://download.jacobscy.xyz/latest.json)
+- **最新元数据 API**: [https://download.jacobscy.xyz/screenx/latest.json](https://download.jacobscy.xyz/screenx/latest.json)
 
 ---
 
@@ -105,8 +105,9 @@ ScreenX/
 │   ├── renderer/           # 前端渲染进程 (编辑器、OCR 界面、翻译面板、贴图)
 │   └── ShareTypes.d.ts     # 跨进程强类型定义
 ├── release/                # 构建输出目录与 SHA-256 校验清单
-├── release-site/           # 静态产品发布站 (Cloudflare Pages 源码)
-├── scripts/                # 构建、打包、R2 同步与网站部署脚本
+├── release-site/           # 静态产品发布站（由 deploy-site/ 的 nginx 容器托管）
+├── deploy-site/            # 站点与下载站的 nginx / compose 部署配置
+├── scripts/                # 构建、打包、站点检查与（历史）发布脚本
 ├── docs/                   # 架构设计、部署规范与排障指南 (DEPLOY.md, PUBLIC_RELEASE.md)
 ├── package.json
 └── electron-builder.config.js

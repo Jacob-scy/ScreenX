@@ -31,7 +31,7 @@
                 <span class="brand-name">ScreenX</span>
                 <span class="version-tag">v1.0.0</span>
             </a>
-            <nav class="nav-menu">
+            <nav class="nav-menu" id="nav-menu">
                 <a href="/" class="nav-link">返回首页</a>
                 <a href="/#features" class="nav-link">功能特性</a>
                 <a href="/release.html" class="nav-link">版本发布</a>
@@ -40,6 +40,11 @@
             <div class="nav-actions">
                 <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-Setup-1.0.0.exe" class="btn btn-sm btn-primary">下载安装包</a>
             </div>
+            <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="nav-menu" aria-expanded="false" aria-label="打开导航菜单">
+                <span class="nav-toggle-bar"></span>
+                <span class="nav-toggle-bar"></span>
+                <span class="nav-toggle-bar"></span>
+            </button>
         </div>
     </header>
 
@@ -58,8 +63,11 @@
             <p>
                 ScreenX 坚持以<strong>本地设备优先</strong>为核心设计理念。作为一款桌面工具，我们充分尊重并保护您的个人隐私与数据安全。
             </p>
+            <p>
+                当前版本支持 Windows 10 (1809+) / Windows 11（x64）与 macOS（Apple Silicon，arm64），两个平台的数据处理方式一致，仅在系统权限入口与本地配置目录上有所差别（见下文章节）。
+            </p>
             <ul>
-                <li><strong>截图采集：</strong> 截图操作通过 Windows 原生物理图形接口在您的本地内存中完成，不会在未经您明确操作的情况下上传或传输到任何远程服务器。</li>
+                <li><strong>截图采集：</strong> 截图在您的本地内存中完成。Windows 通过 Win32 物理图形接口取帧；macOS 通过系统「屏幕录制」权限通道取帧，该权限由您在系统设置中授予，可随时撤销。</li>
                 <li><strong>本地离线 OCR：</strong> 内置的文字识别算法基于本地离线神经网络模型（PaddleOCR ONNX）在您的计算机本地 CPU/GPU 运行推理。识别全过程完全在本地闭环，断网状态下亦可正常使用。</li>
                 <li><strong>临时图片缓存：</strong> 截取及编辑中的图像文件仅保存在本地内存或系统标准临时目录中，不会备份或同步至外部云端。</li>
             </ul>
@@ -71,13 +79,13 @@
             <div class="specs-box" style="margin: 20px 0;">
                 <ul class="specs-list">
                     <li>
-                        <strong>聚合搜索服务：</strong> 当您在选区后点击“搜索”或在识别结果中触发外部搜索时，软件将调用您的 Windows 默认浏览器打开对应搜索引擎网址（例如百度、Bing、Google 等）。搜索请求由对应搜索引擎根据其自身隐私政策处理。
+                        <strong>聚合搜索服务：</strong> 当您在选区后点击“搜索”或在识别结果中触发外部搜索时，软件将调用系统默认浏览器打开对应搜索引擎网址（例如百度、Bing、Google 等）。搜索请求由对应搜索引擎根据其自身隐私政策处理。
                     </li>
                     <li>
                         <strong>在线翻译服务：</strong> 当您使用屏幕翻译或划词翻译功能时，若选用了在线翻译引擎（如百度翻译、DeepL、Google 翻译等），待翻译文本将发送至您所选定的第三方翻译服务商接口。
                     </li>
                     <li>
-                        <strong>安装包与元数据下载：</strong> 本网站页面访问、最新版本信息获取（<code>latest.json</code>）以及安装包文件分发托管于 Cloudflare Pages 与 Cloudflare R2，网络传输遵从标准 CDN 日志与安全策略。
+                        <strong>安装包与元数据下载：</strong> 本网站为自建静态站点（本机 nginx 容器提供页面），安装包与 <code>latest.json</code> 由同一台服务器的 <code>download.jacobscy.xyz</code> 直接分发，不经过第三方 CDN 或 Pages 托管。服务器仅保留常规访问日志（IP、时间、请求路径、UA），用于故障排查与容量观察，不用于用户画像。
                     </li>
                 </ul>
             </div>
@@ -87,7 +95,8 @@
                 ScreenX 的偏好设置（如快捷键配置、界面语言、窗口位置偏好等）以纯文本 JSON 格式安全保存在您的本地用户目录中：
             </p>
             <ul>
-                <li>标准存储路径：<code>%APPDATA%\screenx</code>（安装版）或程序所在目录（绿色版数据隔离模式）。</li>
+                <li>Windows 存储路径：<code>%APPDATA%\screenx</code>（安装版）或程序所在目录（绿色版数据隔离模式）。</li>
+                <li>macOS 存储路径：<code>~/Library/Application Support/ScreenX</code>（可在应用内「设置 → 用户数据路径」查看实际位置并直接打开 <code>config.json</code>）。</li>
                 <li>软件不提供亦不强制要求任何用户账号体系，不记录用户身份标识。</li>
             </ul>
 
@@ -109,6 +118,14 @@
                 ScreenX is a modified work based on eSearch under GNU GPL v3.0.<br>
                 如对数据处理有任何疑问，您可随时在发布站下载当前版本对应源码包（<a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-source.zip" class="link" target="_blank" rel="noopener noreferrer">Source ZIP</a>）核验代码。
             </div>
+
+            <h2>六、版本与生效日期</h2>
+            <ul>
+                <li><strong>文档版本：</strong> v1.1</li>
+                <li><strong>生效日期：</strong> 2026-12-15</li>
+                <li><strong>最后更新：</strong> 2026-12-15</li>
+                <li><strong>本次变更：</strong> 更正分发与托管说明（改为自建 nginx 静态站点与同机下载站的实际描述）；补充 macOS 平台的截图权限与本地配置路径说明。</li>
+            </ul>
         </article>
     </main>
 
@@ -131,5 +148,6 @@
             </div>
         </div>
     </footer>
+    <script src="script.js"></script>
 </body>
 </html>

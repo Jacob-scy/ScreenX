@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ScreenX - Windows 截图、OCR、搜索与翻译工具</title>
-    <meta name="description" content="ScreenX 是一款专为 Windows 10/11 设计的现代化桌面截图与效率利器，提供快捷截图、离线 OCR、聚合搜索、多源翻译、桌面贴图与全方向滚动截图能力。开源免费，遵循 GPL-3.0。">
-    <meta name="keywords" content="ScreenX, Windows截图, 桌面截图, 离线OCR, 屏幕翻译, 桌面贴图, 滚动截图, GPL-3.0">
+    <title>ScreenX - Windows / macOS 截图、OCR、搜索与翻译工具</title>
+    <meta name="description" content="ScreenX 是一款面向 Windows 10/11 (x64) 与 macOS (Apple Silicon) 的桌面截图与效率工具，提供快捷截图、离线 OCR、聚合搜索、多源翻译、桌面贴图与全方向滚动截图能力。开源免费，遵循 GPL-3.0。">
+    <meta name="keywords" content="ScreenX, Windows截图, macOS截图, 桌面截图, 离线OCR, 屏幕翻译, 桌面贴图, 滚动截图, GPL-3.0">
     <link rel="canonical" href="https://screenx.jacobscy.xyz/">
     <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
     <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png">
@@ -15,16 +15,16 @@
     <link rel="stylesheet" href="styles.css">
     
     <!-- Open Graph -->
-    <meta property="og:title" content="ScreenX - Windows 截图、OCR、搜索与翻译工具">
-    <meta property="og:description" content="专为 Windows 10/11 设计的轻量桌面效率工具，支持离线 OCR、划词翻译、智能贴图与全向长截图。遵循 GPL-3.0。">
+    <meta property="og:title" content="ScreenX - Windows / macOS 截图、OCR、搜索与翻译工具">
+    <meta property="og:description" content="面向 Windows 10/11 (x64) 与 macOS (Apple Silicon) 的轻量桌面效率工具，支持离线 OCR、划词翻译、智能贴图与全向长截图。遵循 GPL-3.0。">
     <meta property="og:image" content="https://screenx.jacobscy.xyz/assets/ScreenX-og.png">
     <meta property="og:url" content="https://screenx.jacobscy.xyz/">
     <meta property="og:type" content="website">
 
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="ScreenX - Windows 截图、OCR、搜索与翻译工具">
-    <meta name="twitter:description" content="专为 Windows 10/11 设计的轻量桌面效率工具，支持离线 OCR、划词翻译、智能贴图与全向长截图。">
+    <meta name="twitter:title" content="ScreenX - Windows / macOS 截图、OCR、搜索与翻译工具">
+    <meta name="twitter:description" content="面向 Windows 10/11 (x64) 与 macOS (Apple Silicon) 的轻量桌面效率工具，支持离线 OCR、划词翻译、智能贴图与全向长截图。">
     <meta name="twitter:image" content="https://screenx.jacobscy.xyz/assets/ScreenX-og.png">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -43,7 +43,7 @@
                 <span class="brand-name">ScreenX</span>
                 <span class="version-tag" id="nav-version-badge">v1.0.0</span>
             </a>
-            <nav class="nav-menu">
+            <nav class="nav-menu" id="nav-menu">
                 <a href="#features" class="nav-link">功能特性</a>
                 <a href="#usage" class="nav-link">使用指南</a>
                 <a href="#install-guide" class="nav-link">安装与卸载</a>
@@ -55,6 +55,11 @@
             <div class="nav-actions">
                 <a href="#download" class="btn btn-sm btn-primary">立即下载</a>
             </div>
+            <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="nav-menu" aria-expanded="false" aria-label="打开导航菜单">
+                <span class="nav-toggle-bar"></span>
+                <span class="nav-toggle-bar"></span>
+                <span class="nav-toggle-bar"></span>
+            </button>
         </div>
     </header>
 
@@ -64,14 +69,14 @@
             <div class="container hero-container">
                 <div class="badge-pill">
                     <span class="badge-dot"></span>
-                    <span>正式公开版 v1.0.0 · 现已发布</span>
+                    <span>正式公开版 v1.0.0 · Windows 与 macOS 双平台</span>
                 </div>
                 <h1 class="hero-title">
                     轻量、纯粹、实用的<br>
-                    <span class="text-gradient">Windows 桌面效率利器</span>
+                    <span class="text-gradient">Windows / macOS 桌面效率利器</span>
                 </h1>
                 <p class="hero-subtitle">
-                    ScreenX 融合原生截图响应、本地离线 OCR、划词翻译、桌面贴图及全方向滚动截图，为您打造清爽无扰的桌面记录与文字提取工作流。
+                    ScreenX 融合原生截图响应、本地离线 OCR、划词翻译、桌面贴图及全方向滚动截图，为您打造清爽无扰的桌面记录与文字提取工作流。支持 Windows 10/11 (x64) 与 macOS (Apple Silicon)。
                 </p>
 
                 <div class="hero-badges">
@@ -85,7 +90,8 @@
 
                 <!-- 明确区分的主次下载区域 -->
                 <div class="hero-cta-group" id="download">
-                    <div style="display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%;">
+                    <div class="download-platform" style="display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%;">
+                        <span class="platform-label">Windows 10 / 11 · x64</span>
                         <a id="main-download-btn" href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-Setup-1.0.0.exe" class="btn btn-lg btn-primary btn-glow" target="_blank" rel="noopener noreferrer">
                             <svg class="btn-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -99,9 +105,24 @@
                         </span>
                     </div>
 
-                    <div class="download-sublinks" style="margin-top: 10px;">
+                    <div class="download-platform" style="display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; margin-top: 22px;">
+                        <span class="platform-label">macOS · Apple Silicon (arm64)</span>
+                        <a id="mac-download-btn" href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-mac-arm64.zip" class="btn btn-lg btn-secondary" target="_blank" rel="noopener noreferrer">
+                            <svg class="btn-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="7 10 12 15 17 10"></polyline>
+                                <line x1="12" y1="15" x2="12" y2="3"></line>
+                            </svg>
+                            <span>下载 macOS 包 (.zip, arm64)</span>
+                        </a>
+                        <span class="download-status" id="mac-download-status">
+                            ⚠️ 该文件尚未上传到下载站（截至 2026-12-15），上线前链接不可用；SHA-256 待上传后公布。
+                        </span>
+                    </div>
+
+                    <div class="download-sublinks" style="margin-top: 18px;">
                         <a id="portable-download-link" href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-win.zip" class="sublink" target="_blank" rel="noopener noreferrer">
-                            📦 绿色便携版 (.zip)
+                            📦 Windows 绿色便携版 (.zip)
                         </a>
                         <span class="divider">·</span>
                         <a id="source-download-link" href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-source.zip" class="sublink" target="_blank" rel="noopener noreferrer">
@@ -115,7 +136,7 @@
                 </div>
 
                 <div class="system-note">
-                    适配 Windows 10 / Windows 11 · x64 架构 · 无需另配运行库
+                    适配 Windows 10 (1809+) / Windows 11（x64）与 macOS（Apple Silicon）· 无需另配运行库
                 </div>
 
                 <!-- 首次运行安全提示（客观透明） -->
@@ -129,6 +150,20 @@
                     <div class="callout-text">
                         Windows 对新发布、未建立长期信任或无昂贵企业代码签名的独立开源软件，可能会弹出 Microsoft Defender SmartScreen 提示（如「Windows 已保护你的电脑」）。<br>
                         请务必核实下载文件来源于 ScreenX 官方渠道（<code>https://screenx.jacobscy.xyz/</code> 与 <code>https://download.jacobscy.xyz/</code>）。确认无误后，点击提示界面中的<strong>「更多信息」</strong>，随后点击<strong>「仍要运行」</strong>即可正常启动。请切勿从任何第三方未知网站下载软件。
+                    </div>
+                </div>
+
+                <!-- macOS 首次运行提示（与 Windows 分开说明） -->
+                <div class="callout-warning" style="max-width: 780px; margin: 16px auto 0; text-align: left;">
+                    <div class="callout-title">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
+                        </svg>
+                        <span>macOS 首次运行与权限说明</span>
+                    </div>
+                    <div class="callout-text">
+                        macOS 包为 Apple Silicon (arm64) 架构，未做 Apple 开发者签名与公证，首次打开可能提示「无法验证开发者」。请在 Finder 中<strong>按住 Control 点击应用 → 打开</strong>，或前往「系统设置 → 隐私与安全性」点击<strong>「仍要打开」</strong>。<br>
+                        截图与滚动长截图需要<strong>屏幕录制</strong>权限，模拟复制选区文本需要<strong>辅助功能</strong>权限；首次使用相关功能时按系统提示授予即可，权限可随时在系统设置中撤销。
                     </div>
                 </div>
             </div>
@@ -147,7 +182,7 @@
                     <div class="card feature-card">
                         <div class="card-icon">🎯</div>
                         <h3 class="card-title">原生截图体验</h3>
-                        <p class="card-text">基于 Win32 物理缓冲捕获技术，支持高 DPI 屏幕与多显示器环境，全局快捷键快速呼出，选区精准流畅。</p>
+                        <p class="card-text">Windows 走 Win32 物理缓冲捕获，macOS 走系统屏幕录制通道；支持高 DPI 屏幕与多显示器环境，全局快捷键快速呼出，选区精准流畅。</p>
                     </div>
 
                     <div class="card feature-card">
@@ -196,12 +231,12 @@
                     <div class="step-card">
                         <div class="step-num">01</div>
                         <h3 class="step-title">启动 ScreenX</h3>
-                        <p class="step-desc">双击运行程序，应用将安静常驻在 Windows 系统任务栏托盘中，随时待命。</p>
+                        <p class="step-desc">双击运行程序，应用将安静常驻在 Windows 任务栏托盘或 macOS 菜单栏，随时待命。</p>
                     </div>
                     <div class="step-card">
                         <div class="step-num">02</div>
                         <h3 class="step-title">呼出全局快捷键</h3>
-                        <p class="step-desc">在任意界面按下默认热键：<br><kbd class="key-badge">Alt</kbd> + <kbd class="key-badge">C</kbd><br>即可瞬间冻结屏幕并进入截图选区模式。</p>
+                        <p class="step-desc">在任意界面按下默认热键：<br>Windows <kbd class="key-badge">Alt</kbd> + <kbd class="key-badge">C</kbd><br>macOS <kbd class="key-badge">Control</kbd> + <kbd class="key-badge">Shift</kbd> + <kbd class="key-badge">C</kbd><br>即可冻结屏幕并进入截图选区模式。</p>
                     </div>
                     <div class="step-card">
                         <div class="step-num">03</div>
@@ -238,7 +273,7 @@
 
                     <div class="card" style="padding: 32px;">
                         <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
-                            <span>📦</span> 绿色便携版 (Portable ZIP)
+                            <span>📦</span> Windows 绿色便携版 (Portable ZIP)
                         </h3>
                         <p style="color: var(--text-secondary); font-size: 0.95rem; margin-bottom: 16px;">
                             适合免安装体验、企业内网临时使用或存放在 U 盘等移动存储设备。
@@ -249,6 +284,22 @@
                             <li><strong>简易移除：</strong> 退出系统托盘中的 ScreenX，直接删除整个解压文件夹即可，不留系统冗余。</li>
                         </ul>
                     </div>
+                </div>
+
+                <div class="card mac-install-card" style="padding: 32px; margin-top: 24px;">
+                    <h3 style="font-size: 1.25rem; font-weight: 700; margin-bottom: 12px; display: flex; align-items: center; gap: 8px;">
+                        <span>🍎</span> macOS (Apple Silicon)
+                    </h3>
+                    <p style="color: var(--text-secondary); font-size: 0.95rem; margin-bottom: 16px;">
+                        macOS 版以压缩包形式分发，解压后得到 <code>ScreenX.app</code>，将其拖入「应用程序」文件夹即可。
+                    </p>
+                    <ul class="specs-list" style="margin-bottom: 20px;">
+                        <li><strong>安装步骤：</strong> 下载 <code>ScreenX-1.0.0-mac-arm64.zip</code>，解压后把 <code>ScreenX.app</code> 拖入「应用程序」。</li>
+                        <li><strong>首次打开：</strong> 未签名应用会被 Gatekeeper 拦截，按住 Control 点击应用图标选择「打开」，或到「系统设置 → 隐私与安全性」点击「仍要打开」。</li>
+                        <li><strong>权限授予：</strong> 首次截图需允许「屏幕录制」，模拟复制选区文本需允许「辅助功能」。</li>
+                        <li><strong>卸载：</strong> 退出菜单栏中的 ScreenX，将 <code>ScreenX.app</code> 移入废纸篓即可。</li>
+                        <li><strong>当前状态：</strong> 该包尚未上传至下载站（截至 2026-12-15），上线前下载链接不可用，SHA-256 亦待上传后公布。</li>
+                    </ul>
                 </div>
             </div>
         </section>
@@ -264,9 +315,9 @@
 
                 <div class="faq-list">
                     <details class="faq-item" open>
-                        <summary class="faq-question">为什么需要 Windows 10 (1809+) 或 Windows 11 系统？</summary>
+                        <summary class="faq-question">支持哪些操作系统？</summary>
                         <div class="faq-answer">
-                            ScreenX 的屏幕截取模块深度调用了 Windows 现代化物理缓冲区捕获接口（Win32 GDI Physical Buffer），以保障在高刷新率显示器及高 DPI 缩放场景下无黑屏、无撕裂截取。这些底层接口在 Windows 10 1809 及更高版本中具备最佳稳定性与系统支持。
+                            Windows 10 (1809+) / Windows 11，64 位 (x64)；macOS 目前提供 Apple Silicon (arm64) 版本。Windows 的屏幕截取模块调用 Win32 物理缓冲区捕获接口（GDI Physical Buffer），以保障高刷新率与高 DPI 场景下无黑屏、无撕裂；macOS 则通过系统屏幕录制通道实现同等能力。
                         </div>
                     </details>
 
@@ -285,9 +336,17 @@
                     </details>
 
                     <details class="faq-item">
-                        <summary class="faq-question">如何修改默认截图全局快捷键（Alt + C）？</summary>
+                        <summary class="faq-question">如何修改默认截图全局快捷键？</summary>
                         <div class="faq-answer">
-                            右键点击 Windows 任务栏右下角通知区域的 ScreenX 托盘图标，在弹出菜单中点击「设置」，切换至快捷键选项卡即可自由修改截图呼出热键或为其他常用功能绑定快捷操作。
+                            Windows 与 macOS 的默认热键不同：Windows 为 <strong>Alt + C</strong>，macOS 为 <strong>Control + Shift + C</strong>，两者都可在设置中修改。<br>
+                            Windows：右键点击任务栏通知区域的 ScreenX 托盘图标 →「设置」→ 快捷键选项卡；macOS：点击菜单栏的 ScreenX 图标 →「设置」→ 快捷键。修改后若与系统或其他软件冲突，ScreenX 会提示并保留原有配置。
+                        </div>
+                    </details>
+
+                    <details class="faq-item">
+                        <summary class="faq-question">macOS 提示「无法验证开发者」或截图黑屏怎么办？</summary>
+                        <div class="faq-answer">
+                            未签名与未公证的应用首次运行时会被 Gatekeeper 拦截：请在 Finder 中按住 Control 点击应用选择「打开」，或前往「系统设置 → 隐私与安全性」点击「仍要打开」。若截图得到黑屏/空白，说明「屏幕录制」权限未授予，请在「系统设置 → 隐私与安全性 → 屏幕录制」中勾选 ScreenX 后重启应用；模拟复制选区文本还需「辅助功能」权限。
                         </div>
                     </details>
 
@@ -330,8 +389,8 @@
                         <div class="specs-col">
                             <h3 class="specs-heading">系统要求</h3>
                             <ul class="specs-list">
-                                <li><strong>操作系统：</strong> Windows 10 (1809 以上) / Windows 11</li>
-                                <li><strong>系统架构：</strong> 64位 (x64)</li>
+                                <li><strong>操作系统：</strong> Windows 10 (1809 以上) / Windows 11；macOS（Apple Silicon）</li>
+                                <li><strong>系统架构：</strong> Windows x64；macOS arm64</li>
                                 <li><strong>运行环境：</strong> 内置独立运行环境，无需另行安装 Node.js 或 .NET</li>
                                 <li><strong>磁盘空间：</strong> 建议预留 500 MB 可用存储空间</li>
                             </ul>
@@ -340,9 +399,9 @@
                             <h3 class="specs-heading">版本发布信息</h3>
                             <ul class="specs-list">
                                 <li><strong>当前版本：</strong> <span class="highlight" id="spec-version">1.0.0 (正式公开版)</span></li>
-                                <li><strong>分发平台：</strong> Cloudflare R2 全球 CDN 高速加速</li>
-                                <li><strong>安装方式：</strong> 支持标准引导安装 (NSIS) 与免安装绿色解压版</li>
-                                <li><strong>发布渠道：</strong> 生产正式环境通过 <span class="code-pill">download.jacobscy.xyz</span> 分发</li>
+                                <li><strong>分发平台：</strong> 自建下载站 <span class="code-pill">download.jacobscy.xyz</span>（本机 nginx 静态分发）</li>
+                                <li><strong>安装方式：</strong> Windows 支持引导安装 (NSIS) 与免安装绿色解压版；macOS 为 zip 解压后拖入「应用程序」</li>
+                                <li><strong>站点托管：</strong> 本机 nginx + Docker 容器提供静态页面，非第三方 CDN/Pages 托管</li>
                             </ul>
                         </div>
                     </div>

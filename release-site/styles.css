@@ -28,6 +28,9 @@
     
     --shadow-soft: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
     --shadow-glow: 0 0 40px -10px var(--primary-glow);
+
+    /* 顶部导航高度，供 scroll-padding / sticky 定位共用 */
+    --header-height: 72px;
 }
 
 *, *::before, *::after {
@@ -39,6 +42,13 @@
 html {
     scroll-behavior: smooth;
     font-size: 16px;
+}
+
+/* 锚点目标统一留出 sticky 导航的高度，避免跳转后标题被遮挡。
+   注意：scroll-margin 与 html 的 scroll-padding-top 会叠加，
+   这里只用 scroll-margin-top，避免偏移翻倍（88px → 176px）。 */
+[id] {
+    scroll-margin-top: calc(var(--header-height) + 16px);
 }
 
 body {
@@ -149,6 +159,66 @@ body {
     color: var(--text-primary);
 }
 
+/* 移动端汉堡按钮：桌面端不显示 */
+.nav-toggle {
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    width: 44px;
+    height: 44px;
+    padding: 10px;
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+
+.nav-toggle:hover {
+    border-color: var(--border-hover);
+}
+
+.nav-toggle-bar {
+    display: block;
+    width: 100%;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--text-secondary);
+    transition: transform 0.2s ease, opacity 0.2s ease;
+}
+
+.nav-toggle[aria-expanded="true"] .nav-toggle-bar:nth-child(1) {
+    transform: translateY(7px) rotate(45deg);
+}
+
+.nav-toggle[aria-expanded="true"] .nav-toggle-bar:nth-child(2) {
+    opacity: 0;
+}
+
+.nav-toggle[aria-expanded="true"] .nav-toggle-bar:nth-child(3) {
+    transform: translateY(-7px) rotate(-45deg);
+}
+
+/* 下载区的平台标注与状态提示 */
+.platform-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+
+.download-status {
+    max-width: 560px;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.08);
+    border: 1px solid rgba(245, 158, 11, 0.25);
+    border-radius: var(--radius-sm);
+    padding: 6px 12px;
+}
+
 /* 按钮规范 */
 .btn {
     display: inline-flex;
@@ -255,6 +325,13 @@ body {
     background: linear-gradient(135deg, #60a5fa 0%, #a78bfa 50%, #f472b6 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
+}
+
+/* 双平台主标题比原单平台文案更长，略降字号避免出现孤字换行 */
+.hero-title .text-gradient {
+    display: inline-block;
+    max-width: 100%;
+    font-size: 0.88em;
 }
 
 .hero-subtitle {
@@ -613,10 +690,52 @@ body {
 
 /* 响应式调整 */
 @media (max-width: 768px) {
-    .nav-menu {
-        display: none;
+    /* 移动端导航：汉堡按钮 + 下拉面板（不使用 display:none 直接隐藏） */
+    .nav-toggle {
+        display: flex;
     }
-    
+
+    .nav-container {
+        position: relative;
+        gap: 10px;
+    }
+
+    .nav-menu {
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        display: none;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+        padding: 8px 24px 12px;
+        background: #0b0d14;
+        border-bottom: 1px solid var(--border-color);
+        box-shadow: var(--shadow-soft);
+        max-height: calc(100vh - var(--header-height));
+        overflow-y: auto;
+    }
+
+    .nav-menu.is-open {
+        display: flex;
+    }
+
+    .nav-link {
+        padding: 13px 4px;
+        font-size: 1rem;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .nav-link:last-child {
+        border-bottom: none;
+    }
+
+    .nav-actions .btn-sm {
+        padding: 7px 14px;
+        font-size: 0.8rem;
+    }
+
     .hero-title {
         font-size: 2.2rem;
     }
@@ -631,6 +750,10 @@ body {
         gap: 8px 12px;
     }
 
+    .download-sublinks .divider {
+        display: none;
+    }
+
     .specs-box, .license-box, .guide-box {
         padding: 20px;
     }
@@ -639,6 +762,24 @@ body {
 @media (max-width: 480px) {
     .container {
         padding: 0 16px;
+    }
+
+    /* 极窄屏收起版本标签与桌面下载按钮，优先保证汉堡按钮与品牌不换行溢出 */
+    .version-tag {
+        display: none;
+    }
+
+    .nav-menu {
+        padding: 8px 16px 12px;
+    }
+
+    .nav-actions .btn-sm {
+        padding: 6px 10px;
+        font-size: 0.75rem;
+    }
+
+    .brand-name {
+        font-size: 1.1rem;
     }
 
     .hero-title {
@@ -770,6 +911,70 @@ body {
 .checksum-box .hash-val {
     color: #38bdf8;
     font-weight: 600;
+}
+
+/* 每行哈希：哈希 / 文件名 / 复制按钮 */
+.hash-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 8px 0;
+}
+
+.hash-row + .hash-row {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.hash-row .hash-val {
+    flex: 1 1 300px;
+    min-width: 0;
+    word-break: break-all;
+}
+
+.hash-file {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    word-break: break-all;
+}
+
+.hash-copy {
+    flex: none;
+    padding: 5px 12px;
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.hash-copy:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--border-hover);
+}
+
+.hash-copy.is-success {
+    color: #34d399;
+    border-color: rgba(52, 211, 153, 0.4);
+}
+
+.hash-copy.is-error {
+    color: #f87171;
+    border-color: rgba(248, 113, 113, 0.4);
+}
+
+.hash-copy:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.hash-row--pending .hash-val {
+    color: var(--text-muted);
+    font-weight: 500;
 }
 
 /* 文章正文页面排版 (release.html / privacy.html) */

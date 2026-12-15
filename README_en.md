@@ -75,8 +75,8 @@ Through deliberate architectural streamlining and system-level hardening, Screen
 ## Public Endpoints & Distribution
 
 - **Official Website**: [https://screenx.jacobscy.xyz/](https://screenx.jacobscy.xyz/)
-- **Releases & Checksums**: [https://screenx.jacobscy.xyz/release](https://screenx.jacobscy.xyz/release)
-- **Privacy Policy**: [https://screenx.jacobscy.xyz/privacy](https://screenx.jacobscy.xyz/privacy)
+- **Releases & Checksums**: [https://screenx.jacobscy.xyz/release.html](https://screenx.jacobscy.xyz/release.html)
+- **Privacy Policy**: [https://screenx.jacobscy.xyz/privacy.html](https://screenx.jacobscy.xyz/privacy.html)
 - **Download CDN**: [https://download.jacobscy.xyz/](https://download.jacobscy.xyz/)
 - **Personal Navigation**: [https://nav.jacobscy.xyz/](https://nav.jacobscy.xyz/)
 - **Latest Metadata API**: [https://download.jacobscy.xyz/latest.json](https://download.jacobscy.xyz/latest.json)

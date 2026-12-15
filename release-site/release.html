@@ -31,7 +31,7 @@
                 <span class="brand-name">ScreenX</span>
                 <span class="version-tag">v1.0.0</span>
             </a>
-            <nav class="nav-menu">
+            <nav class="nav-menu" id="nav-menu">
                 <a href="/" class="nav-link">返回首页</a>
                 <a href="/#features" class="nav-link">功能特性</a>
                 <a href="/#faq" class="nav-link">常见问题</a>
@@ -40,6 +40,11 @@
             <div class="nav-actions">
                 <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-Setup-1.0.0.exe" class="btn btn-sm btn-primary">下载安装包</a>
             </div>
+            <button class="nav-toggle" id="nav-toggle" type="button" aria-controls="nav-menu" aria-expanded="false" aria-label="打开导航菜单">
+                <span class="nav-toggle-bar"></span>
+                <span class="nav-toggle-bar"></span>
+                <span class="nav-toggle-bar"></span>
+            </button>
         </div>
     </header>
 
@@ -50,7 +55,7 @@
                 <span>Release Notes · 正式公开版</span>
             </div>
             <h1 class="page-title">ScreenX v1.0.0 发布说明</h1>
-            <p class="page-subtitle">专为 Windows 10/11 设计的轻量级原生截图与桌面效率工具首个正式公开版本。</p>
+            <p class="page-subtitle">面向 Windows 10/11 与 macOS (Apple Silicon) 的轻量级原生截图与桌面效率工具首个正式公开版本。</p>
         </div>
 
         <article class="article-content">
@@ -59,8 +64,8 @@
                 <li><strong>软件名称：</strong> ScreenX</li>
                 <li><strong>当前版本：</strong> v1.0.0 (正式公开版)</li>
                 <li><strong>发布时间：</strong> 2026 年 9 月</li>
-                <li><strong>适用平台：</strong> Windows 10 (1809 以上) / Windows 11 · x64 架构</li>
-                <li><strong>分发加速：</strong> Cloudflare R2 + 全球 CDN 边缘节点</li>
+                <li><strong>适用平台：</strong> Windows 10 (1809 以上) / Windows 11 · x64；macOS (Apple Silicon / arm64)</li>
+                <li><strong>分发方式：</strong> 自建下载站 nginx 静态分发（download.jacobscy.xyz）</li>
                 <li><strong>开源协议：</strong> GNU General Public License v3.0 (GPL-3.0)</li>
             </ul>
 
@@ -93,8 +98,14 @@
                         <span style="color: var(--text-muted); font-size: 0.85rem;">(约 32.4 MB，严格剔除构建缓存的合规完整源码归档)</span>
                     </li>
                     <li>
+                        <strong>macOS 包 (Apple Silicon)：</strong>
+                        <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-mac-arm64.zip" class="link" target="_blank" rel="noopener noreferrer">ScreenX-1.0.0-mac-arm64.zip</a>
+                        <span style="color: #fbbf24; font-size: 0.85rem;">(尚未上传至下载站，截至 2026-12-15 该链接不可用；SHA-256 待上传后公布)</span>
+                    </li>
+                    <li>
                         <strong>版本元数据 API：</strong>
-                        <a href="https://download.jacobscy.xyz/latest.json" class="link" target="_blank" rel="noopener noreferrer">latest.json</a>
+                        <a href="https://download.jacobscy.xyz/screenx/latest.json" class="link" target="_blank" rel="noopener noreferrer">screenx/latest.json</a>
+                        <span style="color: var(--text-muted); font-size: 0.85rem;">(未上线时下载站返回 JSON 404)</span>
                     </li>
                 </ul>
             </div>
@@ -103,14 +114,33 @@
             <p>为保障下载文件的完整性，防止因网络传输损坏或篡改，建议在下载后比对对应的 SHA-256 哈希值：</p>
 
             <div class="checksum-box" id="checksum">
-<span class="hash-val">d7c94709408f765ee853aa6943bd057ea1ad32346c5bcb7f26e88d07460f9446</span>  ScreenX-Setup-1.0.0.exe
-<span class="hash-val">e8fbdd5001839910b90d1e4d679ddc3ccd1fcbd7f3ad385985f30736240b6f72</span>  ScreenX-1.0.0-win.zip
-<span class="hash-val">12105c84bae213b4dda2429fbde138f92ef8089d808c920b61d33a8de429b4df</span>  ScreenX-1.0.0-source.zip
+                <div class="hash-row">
+                    <span class="hash-val" data-hash>d7c94709408f765ee853aa6943bd057ea1ad32346c5bcb7f26e88d07460f9446</span>
+                    <span class="hash-file">ScreenX-Setup-1.0.0.exe</span>
+                    <button class="hash-copy" type="button" data-copy-hash="d7c94709408f765ee853aa6943bd057ea1ad32346c5bcb7f26e88d07460f9446">复制</button>
+                </div>
+                <div class="hash-row">
+                    <span class="hash-val" data-hash>e8fbdd5001839910b90d1e4d679ddc3ccd1fcbd7f3ad385985f30736240b6f72</span>
+                    <span class="hash-file">ScreenX-1.0.0-win.zip</span>
+                    <button class="hash-copy" type="button" data-copy-hash="e8fbdd5001839910b90d1e4d679ddc3ccd1fcbd7f3ad385985f30736240b6f72">复制</button>
+                </div>
+                <div class="hash-row">
+                    <span class="hash-val" data-hash>12105c84bae213b4dda2429fbde138f92ef8089d808c920b61d33a8de429b4df</span>
+                    <span class="hash-file">ScreenX-1.0.0-source.zip</span>
+                    <button class="hash-copy" type="button" data-copy-hash="12105c84bae213b4dda2429fbde138f92ef8089d808c920b61d33a8de429b4df">复制</button>
+                </div>
+                <div class="hash-row hash-row--pending">
+                    <span class="hash-val">待上传后公布</span>
+                    <span class="hash-file">ScreenX-1.0.0-mac-arm64.zip</span>
+                    <button class="hash-copy" type="button" disabled title="文件尚未上传，暂无校验和">复制</button>
+                </div>
             </div>
 
             <p style="font-size: 0.9rem; color: var(--text-muted);">
-                您可以通过 Windows PowerShell 快速验证下载文件的哈希值：<br>
-                <code>Get-FileHash &lt;下载的文件路径&gt; -Algorithm SHA256</code>
+                校验方式（下载完成后在对应系统执行）：<br>
+                Windows PowerShell：<code>Get-FileHash &lt;下载的文件路径&gt; -Algorithm SHA256</code><br>
+                macOS 终端：<code>shasum -a 256 &lt;下载的文件路径&gt;</code><br>
+                结果应与上方哈希完全一致（大小写不敏感）。macOS 包尚未上传，故暂不提供其校验和，上传后会在此补登。
             </p>
 
             <h2>五、开源合规与上游归属</h2>
@@ -145,5 +175,6 @@
             </div>
         </div>
     </footer>
+    <script src="script.js"></script>
 </body>
 </html>
