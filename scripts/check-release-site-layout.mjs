@@ -12,7 +12,8 @@
  *  - 移动端汉堡菜单可开合、链接可点、菜单外部点击与 Esc 可关闭
  *  - 点击「立即下载」后主下载按钮完整可见（不被 sticky 导航遮挡），地址栏 hash 同步
  *  - 锚点连续点击后 history.back() 回到上一章节
- *  - release.html 的 SHA-256 复制按钮可用（写入剪贴板并有成功反馈）
+ *  - release.html / index.html 的 SHA-256 复制按钮可用（写入剪贴板并有成功反馈）
+ *  - 首页 Windows 不可用提示、macOS 已上线状态与哈希行在 390px 下可见且不溢出
  */
 import { app, BrowserWindow } from 'electron';
 import path from 'node:path';
@@ -250,7 +251,8 @@ const run = async () => {
     // 真实用户点击会产生 user gesture；合成 click 不属于手势上下文，
     // 因此这里用 userGesture=true 复现真实点击
     const copyResult = await win.webContents.executeJavaScript(`(async () => {
-        const btn = document.querySelector('.hash-copy:not([disabled])');
+        const row = [...document.querySelectorAll('.hash-row')].find(r => r.textContent.includes('mac-arm64'));
+        const btn = row.querySelector('.hash-copy');
         btn.click();
         await new Promise(r => setTimeout(r, 500));
         const out = {
@@ -265,13 +267,66 @@ const run = async () => {
         }
         return out;
     })()`, true);
-    const expectedHash = 'd7c94709408f765ee853aa6943bd057ea1ad32346c5bcb7f26e88d07460f9446';
-    record(copyResult.success, '复制按钮给出成功反馈', copyResult.text);
+    const expectedHash = '5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a';
+    record(copyResult.success, 'release 页 macOS 行复制按钮给出成功反馈', copyResult.text);
     if (copyResult.readBack === null) {
         console.log(`SKIP  复制内容比对 — 渲染进程无剪贴板读取权限（已确认写入成功反馈）`);
     } else {
-        record(copyResult.readBack === expectedHash, '复制内容为完整 SHA-256 哈希',
+        record(copyResult.readBack === expectedHash, 'release 页复制内容为 macOS 包完整 SHA-256',
             copyResult.readBack ? copyResult.readBack.slice(0, 16) + '…' : '(空)');
+    }
+    win.hide();
+
+    // ---------- 首页 macOS 哈希复制（与 release 页同一交互） ----------
+    win.setSize(390, 844);
+    await load('index.html');
+
+    const indexStatus = await win.webContents.executeJavaScript(`(() => {
+        const winStatus = document.getElementById('win-download-status');
+        const subStatus = document.getElementById('win-sublink-status');
+        const macStatus = document.getElementById('mac-download-status');
+        const tags = [...document.querySelectorAll('.unavailable-tag')];
+        const row = document.querySelector('.download-hash-row');
+        const val = row && row.querySelector('.hash-val');
+        const btn = row && row.querySelector('.hash-copy');
+        const r = btn && btn.getBoundingClientRect();
+        return {
+            winStatusText: winStatus ? winStatus.textContent.trim().slice(0, 12) : null,
+            winStatusVisible: !!winStatus && winStatus.getBoundingClientRect().height > 0,
+            subStatusVisible: !!subStatus && subStatus.getBoundingClientRect().height > 0,
+            macStatusOk: !!macStatus && macStatus.classList.contains('download-status--ok'),
+            tagCount: tags.filter(t => t.getBoundingClientRect().width > 0).length,
+            hash: val ? val.textContent.trim() : null,
+            btn: r ? { width: Math.round(r.width), height: Math.round(r.height) } : null,
+            overflow: document.documentElement.scrollWidth <= window.innerWidth + 1
+        };
+    })()`);
+    record(indexStatus.winStatusVisible && /Windows/.test(indexStatus.winStatusText || ''), '首页 Windows 下载区显示不可用提示', indexStatus.winStatusText || '(缺失)');
+    record(indexStatus.subStatusVisible, '首页子链接区显示统一不可用说明');
+    record(indexStatus.macStatusOk, '首页 macOS 状态为已上线样式（--ok）');
+    record(indexStatus.tagCount >= 2, '首页便携版 / 源码包均显示暂不可用标记', `tags=${indexStatus.tagCount}`);
+    record(indexStatus.hash === '5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a' &&
+        indexStatus.btn && indexStatus.btn.width > 20 && indexStatus.btn.height >= 22,
+        '首页公布 macOS 完整 SHA-256 且有可点复制按钮', JSON.stringify(indexStatus.btn));
+    record(indexStatus.overflow, '390px 首页在新增状态块后仍无横向溢出');
+
+    win.show();
+    win.focus();
+    await sleep(300);
+    const indexCopy = await win.webContents.executeJavaScript(`(async () => {
+        const btn = document.querySelector('.download-hash-row .hash-copy');
+        btn.click();
+        await new Promise(r => setTimeout(r, 500));
+        const out = { text: btn.textContent.trim(), success: btn.classList.contains('is-success'), readBack: null };
+        try { out.readBack = await navigator.clipboard.readText(); } catch (e) {}
+        return out;
+    })()`, true);
+    record(indexCopy.success, '首页复制按钮给出成功反馈', indexCopy.text);
+    if (indexCopy.readBack === null) {
+        console.log('SKIP  首页复制内容比对 — 渲染进程无剪贴板读取权限（已确认写入成功反馈）');
+    } else {
+        record(indexCopy.readBack === '5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a',
+            '首页复制内容为完整 macOS SHA-256', indexCopy.readBack ? indexCopy.readBack.slice(0, 16) + '…' : '(空)');
     }
     win.hide();
 

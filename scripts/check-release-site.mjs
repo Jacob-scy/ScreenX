@@ -12,12 +12,14 @@
  *  - 平台与托管口径（Windows + macOS，无 Cloudflare Pages/R2 宣称）
  *  - 锚点遮挡（scroll-margin）、移动导航（汉堡按钮 + 面板）实现是否存在
  *  - 校验和复制按钮、哈希与 SHA256SUMS.txt 是否一致
+ *  - 下载可用性口径（macOS 已上线并公布哈希 / Windows 三项标注暂不可用）
  *  - sitemap / robots / README 链接可达性
  *
  * 说明：这是静态检查，只验证“结构与口径”；真实布局与交互由
  * scripts/check-release-site-layout.mjs（Electron 渲 染）覆盖。
  */
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,6 +29,8 @@ const SITE = path.join(ROOT, 'release-site');
 const DEPLOY = path.join(ROOT, 'deploy-site');
 
 const EXPECTED_LASTMOD = '2026-12-15';
+// 已公布的 macOS 包校验值（与 build/ScreenX-1.0.0-mac-arm64.zip 实测一致）
+const MAC_SHA256 = '5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a';
 const verbose = process.argv.includes('--verbose');
 
 const results = [];
@@ -157,7 +161,14 @@ check(/Cloudflare Pages|Cloudflare R2|全球 CDN|wrangler/i.test(indexHtml + rel
     '页面不再宣称 Cloudflare Pages / R2 / 全球 CDN 托管');
 check(/mac-arm64\.zip/.test(indexHtml), '首页提供 macOS (arm64) 下载入口');
 check(/download\.jacobscy\.xyz\/screenx\/v1\.0\.0\/ScreenX-1\.0\.0-mac-arm64\.zip/.test(indexHtml), '首页 macOS 入口指向下载站 mac 包路径');
-check(/尚未上传|待上传后公布/.test(indexHtml), '首页如实标注 macOS 包尚未上线 / 校验和待公布');
+check(/已上线/.test(indexHtml) && /download-status--ok/.test(indexHtml), '首页 macOS 标注为已上线（download-status--ok）');
+check(indexHtml.includes(MAC_SHA256), '首页公布 macOS 包 SHA-256');
+check(/data-copy-hash="5970caff/.test(indexHtml), '首页 macOS 哈希带复制按钮');
+check(/Windows 发布物暂未上线/.test(indexHtml) && /id="win-download-status"/.test(indexHtml),
+    '首页 Windows 安装包下方标注暂不可用');
+check((indexHtml.match(/unavailable-tag">暂不可用<\/span>/g) || []).length >= 2, '首页便携版与源码包链接均带暂不可用标记');
+check(/id="win-sublink-status"/.test(indexHtml), '首页子链接区有统一的 Windows 不可用说明');
+check(!/尚未上传|待上传后公布/.test(indexHtml + releaseHtml), '页面不再出现「尚未上传 / 待上传后公布」旧口径');
 check(/Alt<\/kbd>\s*\+\s*<kbd class="key-badge">C/.test(indexHtml), '首页写明 Windows 默认热键 Alt+C');
 check(/Control<\/kbd>\s*\+\s*<kbd class="key-badge">Shift/.test(indexHtml), '首页写明 macOS 默认热键 Control+Shift+C');
 check(/Windows 10[\s\S]{0,40}Windows 11[\s\S]{0,80}macOS/.test(indexHtml), '系统要求段落同时列出 Windows 与 macOS');
@@ -178,6 +189,9 @@ check(!/scroll-padding-top/.test(css), '未与 scroll-padding-top 叠加（避�
 check(/\.nav-toggle\s*\{[\s\S]*?display:\s*none;/.test(css), '桌面端默认隐藏汉堡按钮');
 check(/@media \(max-width: 768px\)[\s\S]*?\.nav-toggle\s*\{\s*display:\s*flex;/.test(css), '≤768px 显示汉堡按钮');
 check(/\.nav-menu\.is-open\s*\{\s*display:\s*flex;/.test(css), '≤768px 菜单展开态有样式（非直接隐藏）');
+check(/\.download-status\s*\{/.test(css) && /\.download-status--ok\s*\{/.test(css), '不可用 / 已上线两种下载状态均有样式');
+check(/\.unavailable-tag\s*\{/.test(css) && /\.hash-tag\s*\{/.test(css), '子链接与校验区的不下载标记有样式');
+check(/\.download-hash-row\s*\{/.test(css), '首页 macOS 哈希行有独立样式');
 
 for (const p of ['index.html', 'release.html', 'privacy.html']) {
     check(/id="nav-toggle"/.test(html[p]) && /aria-expanded="false"/.test(html[p]), `${p} 含汉堡按钮且带 aria-expanded`);
@@ -196,13 +210,17 @@ const sums = readSite('SHA256SUMS.txt')
     .map((l) => l.trim())
     .filter(Boolean)
     .map((l) => l.split(/\s+/));
-check(sums.length >= 3, 'SHA256SUMS.txt 至少包含三个产物', `entries=${sums.length}`);
+check(sums.length >= 4, 'SHA256SUMS.txt 至少包含四个产物', `entries=${sums.length}`);
+check(sums.some(([h, f]) => h === MAC_SHA256 && f === 'ScreenX-1.0.0-mac-arm64.zip'), 'SHA256SUMS.txt 已补登 macOS 包哈希');
 
 const copyButtons = [...releaseHtml.matchAll(/data-copy-hash="([0-9a-f]{64})"/g)].map((m) => m[1]);
-check(copyButtons.length >= 3, 'release 页为每个哈希提供复制按钮', `buttons=${copyButtons.length}`);
+check(copyButtons.length >= 4, 'release 页为每个哈希提供复制按钮', `buttons=${copyButtons.length}`);
 const sumHashes = sums.map(([h]) => h);
 check(copyButtons.every((h) => sumHashes.includes(h)), 'release 页哈希与 SHA256SUMS.txt 一致');
-check(/待上传后公布/.test(releaseHtml), 'release 页对 macOS 包校验和如实标注待公布');
+check(copyButtons.includes(MAC_SHA256), 'release 页为 macOS 包公布可复制的 SHA-256');
+check((releaseHtml.match(/hash-tag">当前不可下载/g) || []).length === 3, 'release 页三项 Windows 哈希均标注当前不可下载');
+check(/哈希为原发布物|保留供文件恢复上线后核对/.test(releaseHtml), 'release 页说明 Windows 哈希为原发布物校验值、供恢复后核对');
+check(!/待上传后公布/.test(releaseHtml) && !/hash-row--pending/.test(releaseHtml), 'release 页已移除 macOS 待公布占位行');
 check(/shasum -a 256/.test(releaseHtml), 'release 页给出 macOS 校验命令');
 
 // ---------------------------------------------------------------- sitemap / robots / README
@@ -224,12 +242,18 @@ const downloadsDir = process.env.SCREENX_DOWNLOADS_DIR || path.join(process.env.
 const v100 = path.join(downloadsDir, 'screenx', 'v1.0.0');
 if (existsSync(v100)) {
     const files = readdirSync(v100);
-    if (files.length === 0) {
-        warn(`下载目录 ${v100} 为空：所有安装包链接当前不可用（站点已如实标注 macOS 包未上线）`);
+    const missingWin = ['ScreenX-Setup-1.0.0.exe', 'ScreenX-1.0.0-win.zip', 'ScreenX-1.0.0-source.zip'].filter(
+        (f) => !files.includes(f)
+    );
+    if (missingWin.length) {
+        warn(`Windows 发布物缺失：${missingWin.join(', ')}（站点已标注暂不可用）；目录 ${v100}`);
     }
     const macZip = path.join(v100, 'ScreenX-1.0.0-mac-arm64.zip');
     if (existsSync(macZip)) {
-        warn('下载目录已出现 macOS 包，请同步移除首页/release 页的“尚未上传”提示并补登 SHA-256');
+        const actual = createHash('sha256').update(readFileSync(macZip)).digest('hex');
+        check(actual === MAC_SHA256, '下载目录中的 macOS 包 SHA-256 与站点公布值一致', actual);
+    } else {
+        warn('下载目录中尚无 macOS 包：站点已按“已上线”口径公布，需在部署时放入 screenx/v1.0.0/ScreenX-1.0.0-mac-arm64.zip');
     }
 } else {
     warn(`未找到下载目录 ${v100}（仅静态检查，跳过发布物存在性核对）`);
