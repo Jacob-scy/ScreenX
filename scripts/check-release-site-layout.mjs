@@ -286,7 +286,7 @@ const run = async () => {
         const subStatus = document.getElementById('win-sublink-status');
         const macStatus = document.getElementById('mac-download-status');
         const tags = [...document.querySelectorAll('.unavailable-tag')];
-        const row = document.querySelector('.download-hash-row');
+        const row = document.querySelector('.download-hash-row .hash-copy[data-copy-hash^="5970caff"]')?.closest('.download-hash-row');
         const val = row && row.querySelector('.hash-val');
         const btn = row && row.querySelector('.hash-copy');
         const r = btn && btn.getBoundingClientRect();
@@ -301,10 +301,10 @@ const run = async () => {
             overflow: document.documentElement.scrollWidth <= window.innerWidth + 1
         };
     })()`);
-    record(indexStatus.winStatusVisible && /Windows/.test(indexStatus.winStatusText || ''), '首页 Windows 下载区显示不可用提示', indexStatus.winStatusText || '(缺失)');
-    record(indexStatus.subStatusVisible, '首页子链接区显示统一不可用说明');
+    record(indexStatus.winStatusVisible && /已上线/.test(indexStatus.winStatusText || ''), '首页 Windows 下载区显示已上线提示', indexStatus.winStatusText || '(缺失)');
+    record(indexStatus.subStatusVisible, '首页子链接区显示已上线说明');
     record(indexStatus.macStatusOk, '首页 macOS 状态为已上线样式（--ok）');
-    record(indexStatus.tagCount >= 2, '首页便携版 / 源码包均显示暂不可用标记', `tags=${indexStatus.tagCount}`);
+    record(indexStatus.tagCount === 0, '首页便携版 / 源码包无暂不可用标记', `tags=${indexStatus.tagCount}`);
     record(indexStatus.hash === '5970caff1d057370e3ec91c8c68c61d2f2295af55a7f6dfae2237c7b7562ad7a' &&
         indexStatus.btn && indexStatus.btn.width > 20 && indexStatus.btn.height >= 22,
         '首页公布 macOS 完整 SHA-256 且有可点复制按钮', JSON.stringify(indexStatus.btn));
