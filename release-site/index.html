@@ -101,11 +101,16 @@
                             <span>下载 Windows 安装包 (64-bit)</span>
                         </a>
                         <span style="font-size: 0.85rem; color: var(--text-muted);">
-                            推荐普通用户下载 · 带快捷方式与标准卸载向导 · 约 224 MB
+                            推荐普通用户下载 · 带快捷方式与标准卸载向导 · 约 173 MB
                         </span>
-                        <span class="download-status" id="win-download-status">
-                            ⚠️ Windows 发布物暂未上线（截至 2026-12-15），链接暂不可用，恢复后另行公布。
+                        <span class="download-status download-status--ok" id="win-download-status">
+                            ✅ 已上线（2026-12-16 重新打包）：未签名，首次运行如遇 SmartScreen 提示请按下方说明核对来源后运行。
                         </span>
+                        <div class="hash-row download-hash-row">
+                            <span class="hash-val" data-hash>ce5164a652237f200c93f8b17a226dcec5949254256e7755b8a643e118c7bd1a</span>
+                            <span class="hash-file">ScreenX-Setup-1.0.0.exe</span>
+                            <button class="hash-copy" type="button" data-copy-hash="ce5164a652237f200c93f8b17a226dcec5949254256e7755b8a643e118c7bd1a">复制</button>
+                        </div>
                     </div>
 
                     <div class="download-platform" style="display: flex; flex-direction: column; align-items: center; gap: 10px; width: 100%; margin-top: 22px;">
@@ -130,19 +135,19 @@
 
                     <div class="download-sublinks" style="margin-top: 18px;">
                         <a id="portable-download-link" href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-win.zip" class="sublink" target="_blank" rel="noopener noreferrer">
-                            📦 Windows 绿色便携版 (.zip)<span class="unavailable-tag">暂不可用</span>
+                            📦 Windows 绿色便携版 (.zip)
                         </a>
                         <span class="divider">·</span>
                         <a id="source-download-link" href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-source.zip" class="sublink" target="_blank" rel="noopener noreferrer">
-                            💻 GPL-3.0 完整源码 (.zip)<span class="unavailable-tag">暂不可用</span>
+                            💻 GPL-3.0 完整源码 (.zip)
                         </a>
                         <span class="divider">·</span>
                         <a href="/release.html#checksum" class="sublink">
                             🛡️ SHA-256 完整性校验
                         </a>
                     </div>
-                    <span class="download-status" id="win-sublink-status" style="margin-top: 12px;">
-                        ⚠️ 便携版与源码包同属 Windows 发布物，同样暂未上线（截至 2026-12-15）。
+                    <span class="download-status download-status--ok" id="win-sublink-status" style="margin-top: 12px;">
+                        ✅ 便携版（约 230 MB）与源码包（约 42 MB）已上线，SHA-256 见版本发布页校验区。
                     </span>
                 </div>
 
@@ -276,7 +281,7 @@
                             推荐大多数日常桌面用户使用，提供完善的 Windows 系统集成体验。
                         </p>
                         <ul class="specs-list" style="margin-bottom: 20px;">
-                            <li><strong>当前状态：</strong> Windows 安装包暂未上线（截至 2026-12-15），下载链接暂不可用；恢复上线后按上述步骤安装即可。</li>
+                            <li><strong>当前状态：</strong> Windows 安装包已上线（2026-12-16 重新打包），可直接下载安装。</li>
                             <li><strong>安装步骤：</strong> 取得 <code>ScreenX-Setup-1.0.0.exe</code> 后双击运行，跟随向导选择目标路径完成安装。</li>
                             <li><strong>系统集成：</strong> 自动创建桌面与开始菜单快捷方式，支持托盘自动常驻。</li>
                             <li><strong>标准卸载：</strong> 打开 Windows「设置」>「应用」>「安装的应用」，搜索「ScreenX」，点击「卸载」即可干净移除。</li>
@@ -291,7 +296,7 @@
                             适合免安装体验、企业内网临时使用或存放在 U 盘等移动存储设备。
                         </p>
                         <ul class="specs-list" style="margin-bottom: 20px;">
-                            <li><strong>当前状态：</strong> 绿色便携版暂未上线（截至 2026-12-15），下载链接暂不可用；恢复上线后按上述步骤解压使用即可。</li>
+                            <li><strong>当前状态：</strong> 绿色便携版已上线（2026-12-16 重新打包），可直接下载解压使用。</li>
                             <li><strong>使用步骤：</strong> 取得 <code>ScreenX-1.0.0-win.zip</code> 后解压至任意本地文件夹。</li>
                             <li><strong>即开即用：</strong> 打开解压目录，双击 <code>ScreenX.exe</code> 即可直接运行，无需写入安装注册表。</li>
                             <li><strong>简易移除：</strong> 退出系统托盘中的 ScreenX，直接删除整个解压文件夹即可，不留系统冗余。</li>
@@ -441,18 +446,18 @@
                         <p>License: GNU General Public License v3.0</p>
                     </div>
                     <p class="license-details">
-                        根据 GPL-3.0 协议要求，本项目公开发行并分发对应的完整修改源码。已构建版本对应的完整源代码归档包将在本站在线提供；截至 2026-12-15 该归档包随 Windows 发布物延后上线，链接暂不可用，恢复后另行公布。您仍可在遵守 GNU GPL v3.0 条款的前提下自由修改、学习和重新分发。
+                        根据 GPL-3.0 协议要求，本项目公开发行并分发对应的完整修改源码。已构建版本对应的完整源代码归档包已在本站在线提供（2026-12-16 随 Windows 发布物重新打包上线）。您仍可在遵守 GNU GPL v3.0 条款的前提下自由修改、学习和重新分发。
                     </p>
                     <div class="license-actions">
                         <a href="https://download.jacobscy.xyz/screenx/v1.0.0/ScreenX-1.0.0-source.zip" class="btn btn-secondary" target="_blank" rel="noopener noreferrer">
-                            📥 下载当前版本源码归档 (Source ZIP)<span class="unavailable-tag">暂不可用</span>
+                            📥 下载当前版本源码归档 (Source ZIP)
                         </a>
                         <a href="https://www.gnu.org/licenses/gpl-3.0.html" class="btn btn-outline" target="_blank" rel="noopener noreferrer">
                             📄 查看 GNU GPL v3.0 全文
                         </a>
                     </div>
-                    <p style="margin-top: 14px; font-size: 0.82rem; color: #fbbf24;">
-                        ⚠️ 源码归档包暂未上线（截至 2026-12-15），上方链接暂不可用；其 SHA-256 已在版本发布页校验区公布，用于上线后核对。
+                    <p style="margin-top: 14px; font-size: 0.82rem; color: var(--text-muted);">
+                        源码归档包约 42 MB，SHA-256 已在版本发布页校验区公布，可下载后核对。
                     </p>
                 </div>
             </div>

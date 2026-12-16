@@ -12,7 +12,7 @@
  *  - 平台与托管口径（Windows + macOS，无 Cloudflare Pages/R2 宣称）
  *  - 锚点遮挡（scroll-margin）、移动导航（汉堡按钮 + 面板）实现是否存在
  *  - 校验和复制按钮、哈希与 SHA256SUMS.txt 是否一致
- *  - 下载可用性口径（macOS 已上线并公布哈希 / Windows 三项标注暂不可用）
+ *  - 下载可用性口径（Windows 与 macOS 均已上线并公布哈希）
  *  - sitemap / robots / README 链接可达性
  *
  * 说明：这是静态检查，只验证“结构与口径”；真实布局与交互由
@@ -164,10 +164,11 @@ check(/download\.jacobscy\.xyz\/screenx\/v1\.0\.0\/ScreenX-1\.0\.0-mac-arm64\.zi
 check(/已上线/.test(indexHtml) && /download-status--ok/.test(indexHtml), '首页 macOS 标注为已上线（download-status--ok）');
 check(indexHtml.includes(MAC_SHA256), '首页公布 macOS 包 SHA-256');
 check(/data-copy-hash="5970caff/.test(indexHtml), '首页 macOS 哈希带复制按钮');
-check(/Windows 发布物暂未上线/.test(indexHtml) && /id="win-download-status"/.test(indexHtml),
-    '首页 Windows 安装包下方标注暂不可用');
-check((indexHtml.match(/unavailable-tag">暂不可用<\/span>/g) || []).length >= 2, '首页便携版与源码包链接均带暂不可用标记');
-check(/id="win-sublink-status"/.test(indexHtml), '首页子链接区有统一的 Windows 不可用说明');
+check(/已上线（2026-12-16 重新打包）/.test(indexHtml) && /id="win-download-status"/.test(indexHtml),
+    '首页 Windows 安装包下方标注已上线');
+check(indexHtml.includes('ce5164a652237f200c93f8b17a226dcec5949254256e7755b8a643e118c7bd1a'), '首页公布 Windows 安装包 SHA-256');
+check(!/unavailable-tag">暂不可用<\/span>/.test(indexHtml), '首页不再有暂不可用标记');
+check(/id="win-sublink-status"/.test(indexHtml) && /便携版（约 230 MB）与源码包（约 42 MB）已上线/.test(indexHtml), '首页子链接区说明便携版与源码包已上线');
 check(!/尚未上传|待上传后公布/.test(indexHtml + releaseHtml), '页面不再出现「尚未上传 / 待上传后公布」旧口径');
 check(/Alt<\/kbd>\s*\+\s*<kbd class="key-badge">C/.test(indexHtml), '首页写明 Windows 默认热键 Alt+C');
 check(/Control<\/kbd>\s*\+\s*<kbd class="key-badge">Shift/.test(indexHtml), '首页写明 macOS 默认热键 Control+Shift+C');
@@ -218,8 +219,8 @@ check(copyButtons.length >= 4, 'release 页为每个哈希提供复制按钮', `
 const sumHashes = sums.map(([h]) => h);
 check(copyButtons.every((h) => sumHashes.includes(h)), 'release 页哈希与 SHA256SUMS.txt 一致');
 check(copyButtons.includes(MAC_SHA256), 'release 页为 macOS 包公布可复制的 SHA-256');
-check((releaseHtml.match(/hash-tag">当前不可下载/g) || []).length === 3, 'release 页三项 Windows 哈希均标注当前不可下载');
-check(/哈希为原发布物|保留供文件恢复上线后核对/.test(releaseHtml), 'release 页说明 Windows 哈希为原发布物校验值、供恢复后核对');
+check(!/当前不可下载|暂不可用|暂未上线/.test(releaseHtml), 'release 页不再标注 Windows 产物不可用');
+check(releaseHtml.includes('ce5164a652237f200c93f8b17a226dcec5949254256e7755b8a643e118c7bd1a') && releaseHtml.includes('bbdf2e6952d19b7068bb6ffb0f2eab492d4f6ae29c2390b719083ea5c9c4efd7') && releaseHtml.includes('3823656b00f01660ec2e31f1a3292c16edffe24da08f022ffc5682a882b9f977'), 'release 页公布 Windows 三项新 SHA-256');
 check(!/待上传后公布/.test(releaseHtml) && !/hash-row--pending/.test(releaseHtml), 'release 页已移除 macOS 待公布占位行');
 check(/shasum -a 256/.test(releaseHtml), 'release 页给出 macOS 校验命令');
 
@@ -246,7 +247,17 @@ if (existsSync(v100)) {
         (f) => !files.includes(f)
     );
     if (missingWin.length) {
-        warn(`Windows 发布物缺失：${missingWin.join(', ')}（站点已标注暂不可用）；目录 ${v100}`);
+        check(false, `Windows 发布物齐全（缺失：${missingWin.join(', ')}）`, v100);
+    } else {
+        const expected = {
+            'ScreenX-Setup-1.0.0.exe': 'ce5164a652237f200c93f8b17a226dcec5949254256e7755b8a643e118c7bd1a',
+            'ScreenX-1.0.0-win.zip': 'bbdf2e6952d19b7068bb6ffb0f2eab492d4f6ae29c2390b719083ea5c9c4efd7',
+            'ScreenX-1.0.0-source.zip': '3823656b00f01660ec2e31f1a3292c16edffe24da08f022ffc5682a882b9f977',
+        };
+        for (const [f, h] of Object.entries(expected)) {
+            const actual = createHash('sha256').update(readFileSync(path.join(v100, f))).digest('hex');
+            check(actual === h, `下载目录中的 ${f} SHA-256 与站点公布值一致`, actual);
+        }
     }
     const macZip = path.join(v100, 'ScreenX-1.0.0-mac-arm64.zip');
     if (existsSync(macZip)) {
