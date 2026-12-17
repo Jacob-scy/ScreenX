@@ -48,10 +48,11 @@ const SAVE_DIALOG_FILTER_MAP: Record<
  * - 空值或未知格式统一回退为 png，避免生成尾随点文件名或编码分支漏匹配
  */
 export function normalizeSaveFormat(
-    raw: string | undefined,
+    raw: unknown,
     fallback: SupportedSaveFormat = "png",
 ): SupportedSaveFormat {
-    const cleaned = (raw ?? "").trim().replace(/^\./, "").toLowerCase();
+    const rawStr = typeof raw === "string" ? raw : "";
+    const cleaned = rawStr.trim().replace(/^\./, "").toLowerCase();
     if (cleaned === "jpeg") return "jpg";
     if ((SUPPORTED_SAVE_FORMATS as readonly string[]).includes(cleaned)) {
         return cleaned as SupportedSaveFormat;
@@ -83,23 +84,28 @@ export function buildSaveDialogFilters(
  * - 配置为空时回退到系统图片目录（Pictures）
  */
 export function resolveDefaultSaveDir(
-    configuredDir: string | undefined,
-    fallbackPicturesDir: string,
+    configuredDir: unknown,
+    fallbackPicturesDir: unknown,
 ): string {
-    const trimmed = (configuredDir ?? "").trim();
+    const trimmed =
+        typeof configuredDir === "string" ? configuredDir.trim() : "";
     if (trimmed) return trimmed;
-    return (fallbackPicturesDir ?? "").trim();
+    return typeof fallbackPicturesDir === "string"
+        ? fallbackPicturesDir.trim()
+        : "";
 }
 
 /**
  * 解析保存对话框的初始目录：
  * - 若默认保存目录存在且为目录，直接作为对话框起始路径
  * - 若已配置路径无效/不存在，则回退到系统图片目录避免原生对话框异常
+ * - 若系统图片目录亦不可用且提供了 extraFallbackDir（如用户主目录），再回退到有效目录
  */
 export function resolveDialogInitialDir(
-    configuredDir: string | undefined,
-    fallbackPicturesDir: string,
+    configuredDir: unknown,
+    fallbackPicturesDir: unknown,
     fsDeps: Pick<SaveFsDeps, "existsSync" | "isDirectory"> = defaultFsDeps,
+    extraFallbackDir?: string,
 ): string {
     const preferred = resolveDefaultSaveDir(configuredDir, fallbackPicturesDir);
     if (
@@ -109,13 +115,21 @@ export function resolveDialogInitialDir(
     ) {
         return preferred;
     }
-    const fallback = (fallbackPicturesDir ?? "").trim();
+    const fallback =
+        typeof fallbackPicturesDir === "string"
+            ? fallbackPicturesDir.trim()
+            : "";
     if (
         fallback &&
         fsDeps.existsSync(fallback) &&
         fsDeps.isDirectory(fallback)
     ) {
         return fallback;
+    }
+    const extra =
+        typeof extraFallbackDir === "string" ? extraFallbackDir.trim() : "";
+    if (extra && fsDeps.existsSync(extra) && fsDeps.isDirectory(extra)) {
+        return extra;
     }
     return preferred || fallback;
 }

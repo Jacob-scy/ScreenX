@@ -73,6 +73,7 @@ import { mergeShapeStyleUpdate } from "../../../lib/annotation-defaults";
 import {
     type ClipSaveFormat,
     createClipSaveController,
+    createToolbarButtonActionGuard,
     normalizeClipSaveFormat,
 } from "../../../lib/clip-save-flow";
 import {
@@ -1340,6 +1341,9 @@ const clipSaveController = createClipSaveController({
         store.set("保存.默认格式", fmt);
     },
     shouldCopyOnSave: () => Boolean(store.get("保存.保存并复制")),
+    // Windows 上由主进程 clip_save 在隐藏截屏浮层前先创建并聚焦 Win32 对话框属主窗口，
+    // 防止先隐藏浮层把前台焦点交还底层应用导致原生保存对话框被压到后台。
+    hideClipBeforeDialog: process.platform !== "win32",
     hideSaveBar: () => {
         showSaveBar(false);
     },
@@ -3564,20 +3568,60 @@ const toolsX: Record<功能, { el: ElType<HTMLElement>; f: () => void }> = {
 };
 
 for (const [toolId, { el, f }] of Object.entries(toolsX)) {
-    el.on("pointerup", (e) => {
-        const target = e.target as HTMLElement | null;
-        const matched =
+    const isValidButtonTarget = (rawTarget: unknown): boolean => {
+        const target = rawTarget as HTMLElement | null;
+        return (
             target === el.el ||
             (target !== null &&
                 el.el.contains(target) &&
                 !target.classList.contains("side_select") &&
-                !target.closest(".side_select_menu"));
+                !target.closest(".side_select_menu"))
+        );
+    };
+    const guard = createToolbarButtonActionGuard({
+        isValidTarget: isValidButtonTarget,
+        onPrimaryAction: () => {
+            f();
+        },
+        onMiddleAction: () => {
+            el.el.style.backgroundColor = ""; // todo class
+            el.el.style.boxShadow = "";
+            autoDo = "no";
+        },
+    });
+    el.on("pointerdown", (e) => {
+        const accepted = guard.handlePointerDown(e);
+        if (toolId === "save" || toolId === "close") {
+            const target = e.target as HTMLElement | null;
+            emitClipSaveLog("info", "toolbar_button_pointerdown", {
+                toolId,
+                button: e.button,
+                accepted,
+                clientX: Math.round(e.clientX),
+                clientY: Math.round(e.clientY),
+                targetId: target?.id || "",
+                targetTag: target?.tagName || "",
+            });
+        }
+    });
+    el.on("mousedown", (e) => {
+        if (isValidButtonTarget(e.target)) {
+            e.stopPropagation();
+        }
+    });
+    el.on("pointercancel", () => {
+        guard.handlePointerCancel();
+    });
+    el.on("pointerup", (e) => {
+        const target = e.target as HTMLElement | null;
+        const result = guard.handlePointerUp(e);
         if (toolId === "save" || toolId === "close") {
             const rect = el.el.getBoundingClientRect();
             emitClipSaveLog("info", "toolbar_button_pointerup", {
                 toolId,
                 button: e.button,
-                matched,
+                matched: result.matched,
+                triggered: result.triggered,
                 clientX: Math.round(e.clientX),
                 clientY: Math.round(e.clientY),
                 targetId: target?.id || "",
@@ -3591,14 +3635,6 @@ for (const [toolId, { el, f }] of Object.entries(toolsX)) {
                 dpr: window.devicePixelRatio,
             });
         }
-        if (matched)
-            if (e.button === 0) {
-                f();
-            } else if (e.button === 1) {
-                el.el.style.backgroundColor = ""; // todo class
-                el.el.style.boxShadow = "";
-                autoDo = "no";
-            }
     });
 }
 
@@ -4674,6 +4710,7 @@ if (process.platform === "darwin") {
 renderOn(
     "clip_init",
     async ([_displays, imgBuffer, mainid, act, reqId, macDisplayBuffers]) => {
+        document.documentElement.style.display = "";
         if (process.platform === "darwin") {
             clearInterval(longClipTime);
             if (longMouse !== null) {

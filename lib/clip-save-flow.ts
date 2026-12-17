@@ -41,6 +41,13 @@ export interface ClipSaveFlowDeps {
     getDefaultFormat: () => string | undefined;
     setDefaultFormat: (fmt: Exclude<ClipSaveFormat, "svg">) => void;
     shouldCopyOnSave: () => boolean;
+    /**
+     * 是否在发起保存对话框 IPC 之前先单独隐藏截屏浮层。
+     * - macOS / Linux 默认 true（与既有流程一致）
+     * - Windows 设为 false：由主进程 clip_save 趁浮层仍处前台时先创建/聚焦 Win32 对话框属主窗口，
+     *   再原子隐藏截屏浮层并弹出带父句柄的 IFileSaveDialog，避免先隐藏交出前台焦点导致对话框被压到底层。
+     */
+    hideClipBeforeDialog?: boolean;
     hideSaveBar: () => void;
     hideClip: () => Promise<void> | void;
     showClip: () => Promise<void> | void;
@@ -336,14 +343,22 @@ export function createClipSaveController(
             const format = normalizeClipSaveFormat(
                 explicitFormat ?? deps.getDefaultFormat(),
             );
+            const hideBeforeDialog = deps.hideClipBeforeDialog !== false;
             emitLog("info", "save_with_dialog_prepare", traceId, {
                 explicitFormat: explicitFormat ?? "",
                 resolvedFormat: format,
+                hideBeforeDialog,
             });
             deps.hideSaveBar();
-            emitLog("info", "hide_clip_ipc_send", traceId, { mode: "dialog" });
-            await deps.hideClip();
-            emitLog("info", "hide_clip_ipc_done", traceId, { mode: "dialog" });
+            if (hideBeforeDialog) {
+                emitLog("info", "hide_clip_ipc_send", traceId, {
+                    mode: "dialog",
+                });
+                await deps.hideClip();
+                emitLog("info", "hide_clip_ipc_done", traceId, {
+                    mode: "dialog",
+                });
+            }
             let chosenPath = "";
             try {
                 emitLog("info", "clip_save_ipc_send", traceId, { format });
@@ -451,5 +466,72 @@ export function createClipSaveController(
         saveWithDialog,
         saveToPath,
         isSaving: () => saving,
+    };
+}
+
+export interface ToolbarPointerEventLike {
+    button: number;
+    target: unknown;
+    preventDefault: () => void;
+    stopPropagation: () => void;
+}
+
+/**
+ * 工具栏按钮指针命中与按压配对守卫：
+ * - 阻止 pointerdown / pointerup 向画布或外层容器冒泡，防止与选区拖拽/右键关闭逻辑冲突
+ * - 仅当 pointerdown 落在同一按钮内（且非子菜单区域）并在同按钮抬起时才触发，
+ *   同时兼容无前置 pointerdown 的直接合成 pointerup（如自动化派发单事件）
+ */
+export function createToolbarButtonActionGuard(options: {
+    isValidTarget: (target: unknown) => boolean;
+    onPrimaryAction: () => void;
+    onMiddleAction?: () => void;
+}) {
+    let pressedButton: number | null = null;
+    let sawPointerDown = false;
+
+    function handlePointerDown(e: ToolbarPointerEventLike): boolean {
+        if (!options.isValidTarget(e.target)) {
+            pressedButton = null;
+            return false;
+        }
+        e.stopPropagation();
+        sawPointerDown = true;
+        pressedButton = e.button;
+        return true;
+    }
+
+    function handlePointerCancel(): void {
+        pressedButton = null;
+    }
+
+    function handlePointerUp(e: ToolbarPointerEventLike): {
+        matched: boolean;
+        triggered: "primary" | "middle" | "none";
+    } {
+        const validTarget = options.isValidTarget(e.target);
+        const downMatches = !sawPointerDown || pressedButton === e.button;
+        pressedButton = null;
+        if (!validTarget || !downMatches) {
+            return { matched: validTarget && downMatches, triggered: "none" };
+        }
+        e.stopPropagation();
+        if (e.button === 0) {
+            e.preventDefault();
+            options.onPrimaryAction();
+            return { matched: true, triggered: "primary" };
+        }
+        if (e.button === 1) {
+            e.preventDefault();
+            options.onMiddleAction?.();
+            return { matched: true, triggered: "middle" };
+        }
+        return { matched: true, triggered: "none" };
+    }
+
+    return {
+        handlePointerDown,
+        handlePointerUp,
+        handlePointerCancel,
     };
 }
