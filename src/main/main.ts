@@ -46,6 +46,10 @@ import { homedir, release, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import url from "node:url";
 import main, { matchFitLan } from "xtranslator";
+import {
+    DEFAULT_ANNOTATION_ATTRS,
+    DEFAULT_SHAPE_PROPS,
+} from "../../lib/annotation-defaults";
 import { githubMirrorList } from "../../lib/github_mirror";
 import {
     mainOn,
@@ -3658,20 +3662,15 @@ const defaultSetting: setting = {
         },
     },
     图像编辑: {
-        默认属性: {
-            填充颜色: "#fff",
-            边框颜色: "#333",
-            边框宽度: 1,
-            画笔颜色: "#333",
-            画笔粗细: 2,
-        },
+        默认属性: { ...DEFAULT_ANNOTATION_ATTRS },
         复制偏移: {
             x: 10,
             y: 10,
         },
         形状属性: {
-            arrow: { sw: 3 },
-            mask: { fc: "#0005" },
+            arrow: { ...DEFAULT_SHAPE_PROPS.arrow },
+            mask: { ...DEFAULT_SHAPE_PROPS.mask },
+            number: { ...DEFAULT_SHAPE_PROPS.number },
         },
         记忆: {
             select: "rect",

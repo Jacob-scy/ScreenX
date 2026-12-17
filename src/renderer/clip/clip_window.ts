@@ -69,6 +69,7 @@ import {
     txt,
     view,
 } from "dkh-ui";
+import { mergeShapeStyleUpdate } from "../../../lib/annotation-defaults";
 import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
 import { computeMacOverlayZoom } from "../../../lib/mac-capture-utils";
 import { typedEntries, typedKeys } from "../../../lib/utils";
@@ -3244,17 +3245,19 @@ function setFObjectV(
             if (stroke) i.set("stroke", stroke);
             if (sw) i.set("strokeWidth", sw);
             if (i.形状) {
-                store.set(`图像编辑.形状属性.${i.形状}.fc`, fill || fillColor);
-                store.set(
-                    `图像编辑.形状属性.${i.形状}.sc`,
-                    stroke || strokeColor,
+                const next = mergeShapeStyleUpdate(
+                    shapePro[i.形状],
+                    { fill, stroke, sw },
+                    {
+                        fc: i.fill?.toString() || fillColor,
+                        sc: i.stroke?.toString() || strokeColor,
+                        sw: i.strokeWidth ?? strokeWidth,
+                    },
                 );
-                store.set(`图像编辑.形状属性.${i.形状}.sw`, sw || strokeWidth);
-                shapePro[i.形状] = {
-                    fc: fill || fillColor,
-                    sc: stroke || strokeColor,
-                    sw: sw || strokeWidth,
-                };
+                store.set(`图像编辑.形状属性.${i.形状}.fc`, next.fc);
+                store.set(`图像编辑.形状属性.${i.形状}.sc`, next.sc);
+                store.set(`图像编辑.形状属性.${i.形状}.sw`, next.sw);
+                shapePro[i.形状] = next;
             }
         }
         fabricCanvas.renderAll();
@@ -3286,6 +3289,7 @@ function setFObjectV(
         if (fill) pro.fc = fill;
         if (stroke) pro.sc = stroke;
         if (sw) pro.sw = sw;
+        shapePro[editType.shape] = pro;
         store.set(`图像编辑.形状属性.${editType.shape}`, pro);
     }
 }
