@@ -14,6 +14,7 @@ import type {
     DingStart,
     GithubUrlType,
     MainWinType,
+    SaveLogEntry,
     SaveScreenshotResult,
     ShortcutStatusEntry,
     ToastPayload,
@@ -70,6 +71,25 @@ export const storeIpcSchema = z.discriminatedUnion("type", [
 /** store 通道完整负载（参数数组）的 zod 校验 schema，供 mainOn 第三参数使用 */
 export const storeIpcArgsSchema = z.tuple([storeIpcSchema]);
 
+/** saveLog 通道单条目负载的 zod 校验 schema */
+export const saveLogEntrySchema = z.object({
+    level: z.enum(["info", "warn", "error"]),
+    source: z.string().min(1).max(64),
+    step: z.string().min(1).max(120),
+    traceId: z.string().max(80).optional(),
+    timestamp: z.string().max(64).optional(),
+    meta: z.record(z.string(), z.unknown()).optional(),
+    error: z
+        .object({
+            name: z.string().max(120).optional(),
+            message: z.string().max(1000),
+            stack: z.string().max(4000).optional(),
+        })
+        .optional(),
+});
+
+export const saveLogArgsSchema = z.tuple([saveLogEntrySchema]);
+
 type Message = {
     clip_show: () => void;
     clip_close: () => void;
@@ -93,6 +113,8 @@ type Message = {
     ) => SaveScreenshotResult;
     save_error_dialog: (filePath: string, reason: string) => "retry" | "back";
     openSavedFolder: (targetPath: string) => boolean;
+    openLogsDir: () => boolean;
+    saveLog: (entry: SaveLogEntry) => void;
     getDefaultPicturesDir: () => string;
     toastShow: (payload: ToastPayload) => void;
     toastReady: () => void;
@@ -359,6 +381,46 @@ export function isTrustedIpcSender(event: IpcSenderEvent): boolean {
     return false;
 }
 
+type IpcDiagnosticHook = (info: {
+    level: "info" | "warn" | "error";
+    step: string;
+    meta?: Record<string, unknown>;
+    error?: unknown;
+}) => void;
+
+const SAVE_TRACED_IPC_KEYS = new Set<string>([
+    "clip_hide",
+    "clip_show",
+    "clip_close",
+    "clip_save",
+    "save_file_path",
+    "save_screenshot_file",
+    "save_error_dialog",
+    "openSavedFolder",
+    "toastReady",
+    "toastShow",
+    "ok_save",
+]);
+
+let ipcDiagnosticHook: IpcDiagnosticHook | null = null;
+
+export function setIpcDiagnosticHook(hook: IpcDiagnosticHook | null): void {
+    ipcDiagnosticHook = hook;
+}
+
+function emitIpcDiagnostic(
+    level: "info" | "warn" | "error",
+    step: string,
+    meta?: Record<string, unknown>,
+    error?: unknown,
+): void {
+    try {
+        ipcDiagnosticHook?.({ level, step, meta, error });
+    } catch {
+        // 诊断钩子异常不得影响 IPC 分发
+    }
+}
+
 /**
  * 单入口分发器工厂：渲染→主的全部 IPC 都经此处的 sender 可信校验与异常兜底。
  * 抽成工厂函数以便测试在无 Electron 运行时直接驱动同一份逻辑。
@@ -370,12 +432,25 @@ export function createIpcMainHandler() {
         data: unknown,
     ): Promise<void> => {
         let returnAssigned = false;
+        const keyStr = String(key);
+        const traceSave = SAVE_TRACED_IPC_KEYS.has(keyStr);
         try {
             if (!isTrustedIpcSender(event)) {
+                const senderUrl = getSenderUrl(event);
                 console.warn(
-                    `[ipc] 已拒绝不可信来源的 IPC 消息: key=${String(key)} url=${getSenderUrl(event)}`,
+                    `[ipc] 已拒绝不可信来源的 IPC 消息: key=${keyStr} url=${senderUrl}`,
                 );
+                emitIpcDiagnostic("warn", "ipc_send_rejected_untrusted", {
+                    key: keyStr,
+                    senderUrl,
+                });
                 return;
+            }
+            if (traceSave) {
+                emitIpcDiagnostic("info", "ipc_send_recv", {
+                    key: keyStr,
+                    argCount: Array.isArray(data) ? data.length : 0,
+                });
             }
             const callbacks = mainOnData.get(key as string);
             if (callbacks) {
@@ -390,13 +465,24 @@ export function createIpcMainHandler() {
                         // 同步通道（sendSync）下，未捕获异常会导致 returnValue 永不设置、
                         // 渲染进程无限期挂起，因此在此捕获异常并由 finally 统一兜底赋值
                         console.error(
-                            `[ipc] 处理器抛出异常: key=${String(key)}`,
+                            `[ipc] 处理器抛出异常: key=${keyStr}`,
+                            error,
+                        );
+                        emitIpcDiagnostic(
+                            "error",
+                            "ipc_send_handler_throw",
+                            { key: keyStr },
                             error,
                         );
                     }
                 }
             } else {
-                console.log(`ipcMain.on: ${key} not found`);
+                console.log(`ipcMain.on: ${keyStr} not found`);
+                if (traceSave) {
+                    emitIpcDiagnostic("warn", "ipc_send_handler_missing", {
+                        key: keyStr,
+                    });
+                }
             }
         } finally {
             if (!returnAssigned) {
@@ -416,16 +502,34 @@ export function createIpcInvokeHandler() {
         key: unknown,
         data: unknown,
     ): Promise<unknown> => {
+        const keyStr = String(key);
+        const traceSave = SAVE_TRACED_IPC_KEYS.has(keyStr);
         if (!isTrustedIpcSender(event)) {
+            const senderUrl = getSenderUrl(event);
             console.warn(
-                `[ipc] 已拒绝不可信来源的 IPC invoke: key=${String(key)} url=${getSenderUrl(event)}`,
+                `[ipc] 已拒绝不可信来源的 IPC invoke: key=${keyStr} url=${senderUrl}`,
             );
+            emitIpcDiagnostic("warn", "ipc_invoke_rejected_untrusted", {
+                key: keyStr,
+                senderUrl,
+            });
             return undefined;
         }
         const callbacks = mainOnData.get(key as string);
         if (!callbacks) {
-            console.log(`ipcMain.handle: ${String(key)} not found`);
+            console.log(`ipcMain.handle: ${keyStr} not found`);
+            if (traceSave) {
+                emitIpcDiagnostic("warn", "ipc_invoke_handler_missing", {
+                    key: keyStr,
+                });
+            }
             return undefined;
+        }
+        if (traceSave) {
+            emitIpcDiagnostic("info", "ipc_invoke_recv", {
+                key: keyStr,
+                argCount: Array.isArray(data) ? data.length : 0,
+            });
         }
         let lastResult: unknown = undefined;
         for (const callback of callbacks) {
@@ -436,10 +540,23 @@ export function createIpcInvokeHandler() {
                 }
             } catch (error) {
                 console.error(
-                    `[ipc] invoke 处理器抛出异常: key=${String(key)}`,
+                    `[ipc] invoke 处理器抛出异常: key=${keyStr}`,
+                    error,
+                );
+                emitIpcDiagnostic(
+                    "error",
+                    "ipc_invoke_handler_throw",
+                    { key: keyStr },
                     error,
                 );
             }
+        }
+        if (traceSave) {
+            emitIpcDiagnostic("info", "ipc_invoke_done", {
+                key: keyStr,
+                hasResult: lastResult !== undefined,
+                resultType: typeof lastResult,
+            });
         }
         return lastResult;
     };

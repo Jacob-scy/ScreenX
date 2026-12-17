@@ -85,6 +85,7 @@ import { computeMacOverlayZoom } from "../../../lib/mac-capture-utils";
 import { typedEntries, typedKeys } from "../../../lib/utils";
 import type {
     EditType,
+    SaveLogLevel,
     setting,
     translateWinType,
     功能,
@@ -97,6 +98,67 @@ import { ocrList } from "../ocr/ocr_omni";
 type SrcPoint = { x: number; y: number } & { readonly _: unique symbol };
 
 initStyle(store);
+
+function emitClipSaveLog(
+    level: SaveLogLevel,
+    step: string,
+    meta?: Record<string, unknown>,
+    traceId?: string,
+    error?: unknown,
+): void {
+    try {
+        const formattedErr =
+            error !== undefined
+                ? error instanceof Error
+                    ? {
+                          name: error.name || "Error",
+                          message: error.message || String(error),
+                          stack: error.stack,
+                      }
+                    : {
+                          name: "Error",
+                          message: String(error),
+                      }
+                : undefined;
+        renderSend("saveLog", [
+            {
+                level,
+                source: "renderer-clip",
+                step,
+                traceId,
+                timestamp: new Date().toISOString(),
+                meta,
+                error: formattedErr,
+            },
+        ]);
+    } catch {
+        // 日志发送失败绝不影响主流程
+    }
+}
+
+window.addEventListener("error", (event) => {
+    emitClipSaveLog(
+        "error",
+        "renderer_clip_window_error",
+        {
+            filename: event.filename || "",
+            lineno: event.lineno,
+            colno: event.colno,
+        },
+        undefined,
+        event.error ?? new Error(event.message || "window error"),
+    );
+});
+
+window.addEventListener("unhandledrejection", (event) => {
+    emitClipSaveLog(
+        "error",
+        "renderer_clip_unhandled_rejection",
+        undefined,
+        undefined,
+        event.reason,
+    );
+});
 
 function iconEl(src: IconType) {
     return view().add(
@@ -562,7 +624,15 @@ function 记忆框选f() {
 }
 
 // 关闭
-async function closeWin() {
+async function closeWin(reason = "unknown") {
+    emitClipSaveLog("info", "close_win_enter", {
+        reason,
+        finalRect: Array.isArray(finalRect) ? [...finalRect] : [],
+        isSaving:
+            typeof clipSaveController !== "undefined"
+                ? clipSaveController.isSaving()
+                : false,
+    });
     if (process.platform === "darwin") {
         clearInterval(longClipTime);
         if (longMouse !== null) {
@@ -1295,10 +1365,34 @@ const clipSaveController = createClipSaveController({
         renderInvoke("save_screenshot_file", [filePath, data, options]),
     showSaveErrorDialog: (targetPath, reason) =>
         renderInvoke("save_error_dialog", [targetPath, reason]),
+    onLog: (event) => {
+        emitClipSaveLog(
+            event.level,
+            event.step,
+            event.meta,
+            event.traceId,
+            event.error,
+        );
+    },
     t,
 });
 
-function runSave() {
+function runSave(trigger = "toolbar") {
+    emitClipSaveLog("info", "run_save_called", {
+        trigger,
+        platform: process.platform,
+        quickSave: Boolean(store.get("保存.快速保存")),
+        defaultFormat: store.get("保存.默认格式") || "",
+        finalRect: Array.isArray(finalRect) ? [...finalRect] : [],
+        viewport: {
+            w: window.innerWidth,
+            h: window.innerHeight,
+            dpr: window.devicePixelRatio,
+            ratio,
+            zoom: editorP.zoom,
+        },
+        isSaving: clipSaveController.isSaving(),
+    });
     void clipSaveController.runSave();
 }
 
@@ -3469,16 +3563,35 @@ const toolsX: Record<功能, { el: ElType<HTMLElement>; f: () => void }> = {
     save: { el: iconEl("save").attr({ title: "保存" }), f: () => runSave() },
 };
 
-for (const [_, { el, f }] of Object.entries(toolsX)) {
+for (const [toolId, { el, f }] of Object.entries(toolsX)) {
     el.on("pointerup", (e) => {
         const target = e.target as HTMLElement | null;
-        if (
+        const matched =
             target === el.el ||
             (target !== null &&
                 el.el.contains(target) &&
                 !target.classList.contains("side_select") &&
-                !target.closest(".side_select_menu"))
-        )
+                !target.closest(".side_select_menu"));
+        if (toolId === "save" || toolId === "close") {
+            const rect = el.el.getBoundingClientRect();
+            emitClipSaveLog("info", "toolbar_button_pointerup", {
+                toolId,
+                button: e.button,
+                matched,
+                clientX: Math.round(e.clientX),
+                clientY: Math.round(e.clientY),
+                targetId: target?.id || "",
+                targetTag: target?.tagName || "",
+                btnRect: {
+                    x: Math.round(rect.x),
+                    y: Math.round(rect.y),
+                    w: Math.round(rect.width),
+                    h: Math.round(rect.height),
+                },
+                dpr: window.devicePixelRatio,
+            });
+        }
+        if (matched)
             if (e.button === 0) {
                 f();
             } else if (e.button === 1) {
@@ -3764,7 +3877,12 @@ const alwaysCloseBtn = iconEl("close")
         if (e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
-        void closeWin();
+        emitClipSaveLog("info", "always_close_button_pointerup", {
+            clientX: Math.round(e.clientX),
+            clientY: Math.round(e.clientY),
+            dpr: window.devicePixelRatio,
+        });
+        void closeWin("always_close_button");
     })
     .addInto();
 void alwaysCloseBtn;
@@ -3784,6 +3902,7 @@ const suffixList = saveTypeList.map((i) =>
         .add(i)
         .on("click", () => {
             type = i;
+            emitClipSaveLog("info", "center_bar_format_click", { format: i });
             void clipSaveController.saveWithDialog(i);
         }),
 );
@@ -4574,6 +4693,18 @@ renderOn(
             renderSend("windowIgnoreMouse", [false]);
         }
         const requestId = reqId || "unknown";
+        emitClipSaveLog("info", "clip_init_recv", {
+            requestId,
+            mainid,
+            act: act ?? "",
+            displayCount: _displays.length,
+            bufferLength: imgBuffer?.length || 0,
+            viewport: {
+                w: window.innerWidth,
+                h: window.innerHeight,
+                dpr: window.devicePixelRatio,
+            },
+        });
         console.log(
             `[SCREENSHOT_IMAGE_INJECT] requestId=${requestId} bufferLength=${imgBuffer?.length || 0}`,
         );

@@ -445,3 +445,19 @@ export interface ToastPayload {
     actionLabel?: string;
     durationMs?: number;
 }
+
+export type SaveLogLevel = "info" | "warn" | "error";
+
+export interface SaveLogEntry {
+    level: SaveLogLevel;
+    source: string;
+    step: string;
+    traceId?: string;
+    timestamp?: string;
+    meta?: Record<string, unknown>;
+    error?: {
+        name?: string;
+        message: string;
+        stack?: string;
+    };
+}

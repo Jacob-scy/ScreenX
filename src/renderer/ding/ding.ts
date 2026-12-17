@@ -554,19 +554,68 @@ async function copy(id: string) {
     clipboard.writeImage(nativeImage.createFromBuffer(buf));
 }
 async function save(id: string) {
+    const traceId = `ding-save-${Date.now()}`;
+    const logDing = (
+        level: "info" | "warn" | "error",
+        step: string,
+        meta?: Record<string, unknown>,
+        error?: unknown,
+    ) => {
+        try {
+            renderSend("saveLog", [
+                {
+                    level,
+                    source: "renderer-ding",
+                    step,
+                    traceId,
+                    timestamp: new Date().toISOString(),
+                    meta,
+                    error:
+                        error !== undefined
+                            ? {
+                                  name:
+                                      error instanceof Error
+                                          ? error.name
+                                          : "Error",
+                                  message:
+                                      error instanceof Error
+                                          ? error.message
+                                          : String(error),
+                                  stack:
+                                      error instanceof Error
+                                          ? error.stack
+                                          : undefined,
+                              }
+                            : undefined,
+                },
+            ]);
+        } catch {}
+    };
     const b = Buffer.from(
         getUrl(id).replace(/^data:image\/\w+;base64,/, ""),
         "base64",
     );
+    logDing("info", "ding_save_start", { byteLength: b.byteLength });
     renderSend("windowTopest", [false]);
     let savePath = "";
     try {
         savePath = (await renderInvoke("save_file_path", ["png"])) || "";
+        logDing("info", "ding_save_path_result", {
+            hasPath: Boolean(savePath),
+            savePath,
+        });
+    } catch (err) {
+        logDing("error", "ding_save_path_throw", undefined, err);
     } finally {
         renderSend("windowTopest", [true]);
     }
     if (!savePath) return;
     const writeRes = await renderInvoke("save_screenshot_file", [savePath, b]);
+    logDing(writeRes?.ok ? "info" : "error", "ding_save_write_result", {
+        ok: Boolean(writeRes?.ok),
+        filePath: writeRes?.filePath || savePath,
+        error: writeRes?.error || "",
+    });
     if (!writeRes?.ok) {
         await renderInvoke("save_error_dialog", [
             writeRes?.filePath || savePath,

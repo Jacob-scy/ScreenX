@@ -1,7 +1,15 @@
-import type { SaveScreenshotResult } from "../src/ShareTypes";
+import type { SaveLogLevel, SaveScreenshotResult } from "../src/ShareTypes";
 
 export const CLIP_SAVE_FORMATS = ["png", "jpg", "webp", "bmp", "svg"] as const;
 export type ClipSaveFormat = (typeof CLIP_SAVE_FORMATS)[number];
+
+export interface ClipSaveLogEvent {
+    level: SaveLogLevel;
+    step: string;
+    traceId: string;
+    meta?: Record<string, unknown>;
+    error?: unknown;
+}
 
 export function normalizeClipSaveFormat(
     raw: string | undefined,
@@ -49,6 +57,7 @@ export interface ClipSaveFlowDeps {
         targetPath: string,
         reason: string,
     ) => Promise<"retry" | "back" | undefined>;
+    onLog?: (event: ClipSaveLogEvent) => void;
     t?: (msg: string) => string;
 }
 
@@ -81,26 +90,61 @@ export function createClipSaveController(
 ): ClipSaveController {
     const tr = deps.t ?? ((s: string) => s);
     let saving = false;
+    let traceSeq = 0;
 
-    async function safeShowClip(): Promise<void> {
+    function nextTraceId(): string {
+        traceSeq += 1;
+        return `save-${Date.now()}-${traceSeq}`;
+    }
+
+    function emitLog(
+        level: SaveLogLevel,
+        step: string,
+        traceId: string,
+        meta?: Record<string, unknown>,
+        error?: unknown,
+    ): void {
+        try {
+            deps.onLog?.({ level, step, traceId, meta, error });
+        } catch {
+            // 日志异常不得影响主流程
+        }
+    }
+
+    async function safeShowClip(
+        traceId: string,
+        reason: string,
+    ): Promise<void> {
+        emitLog("info", "restore_clip_start", traceId, { reason });
         try {
             await deps.showClip();
+            emitLog("info", "restore_clip_done", traceId, { reason });
         } catch (err) {
             console.error("[SCREENSHOT_SAVE_RESTORE_ERROR]", err);
+            emitLog("error", "restore_clip_error", traceId, { reason }, err);
         }
     }
 
     async function persistToPath(
         targetPath: string,
         preferredFormat: ClipSaveFormat,
+        traceId: string,
     ): Promise<ClipSaveFlowResult> {
         const normalizedPath = (targetPath ?? "").trim();
         if (!normalizedPath) {
-            await safeShowClip();
+            emitLog("info", "persist_empty_path_canceled", traceId, {
+                preferredFormat,
+            });
+            await safeShowClip(traceId, "empty_target_path");
             return { status: "canceled" };
         }
 
         const format = inferFormatFromPath(normalizedPath, preferredFormat);
+        emitLog("info", "persist_start", traceId, {
+            targetPath: normalizedPath,
+            preferredFormat,
+            resolvedFormat: format,
+        });
         if (format !== "svg") {
             deps.setDefaultFormat(format);
         }
@@ -108,58 +152,122 @@ export function createClipSaveController(
         const handleFailure = async (
             failedPath: string,
             reason: string,
+            stage: string,
+            err?: unknown,
         ): Promise<ClipSaveFlowResult> => {
             console.error("[SCREENSHOT_SAVE_ERROR]", failedPath, reason);
+            emitLog(
+                "error",
+                "save_failure_enter",
+                traceId,
+                { stage, failedPath, reason },
+                err,
+            );
             let action: "retry" | "back" | undefined;
             try {
+                emitLog("info", "save_error_dialog_send", traceId, {
+                    failedPath,
+                    reason,
+                });
                 action = await deps.showSaveErrorDialog(failedPath, reason);
+                emitLog("info", "save_error_dialog_result", traceId, {
+                    action: action ?? "undefined",
+                });
             } catch (dialogErr) {
                 console.error("[SCREENSHOT_SAVE_ERROR_DIALOG_FAIL]", dialogErr);
+                emitLog(
+                    "error",
+                    "save_error_dialog_throw",
+                    traceId,
+                    { failedPath },
+                    dialogErr,
+                );
             }
             if (action === "retry") {
                 let nextPath = "";
                 try {
+                    emitLog("info", "save_retry_dialog_send", traceId, {
+                        format,
+                    });
                     nextPath = await deps.requestSaveDialogPath(format);
+                    emitLog("info", "save_retry_dialog_result", traceId, {
+                        hasPath: Boolean(nextPath?.trim()),
+                        nextPath: nextPath || "",
+                    });
                 } catch (retryErr) {
                     console.error(
                         "[SCREENSHOT_SAVE_RETRY_DIALOG_FAIL]",
                         retryErr,
                     );
+                    emitLog(
+                        "error",
+                        "save_retry_dialog_throw",
+                        traceId,
+                        { format },
+                        retryErr,
+                    );
                 }
                 if (nextPath?.trim()) {
-                    return await persistToPath(nextPath, format);
+                    return await persistToPath(nextPath, format, traceId);
                 }
-                await safeShowClip();
+                await safeShowClip(traceId, "retry_dialog_canceled");
                 return { status: "canceled" };
             }
-            await safeShowClip();
+            await safeShowClip(traceId, "failure_back_to_selection");
             return { status: "failed", filePath: failedPath, error: reason };
         };
 
         let encoded: Uint8Array | null = null;
         try {
+            emitLog("info", "encode_image_start", traceId, { format });
             encoded = await deps.encodeImage(format);
+            emitLog("info", "encode_image_done", traceId, {
+                format,
+                byteLength: encoded?.byteLength ?? 0,
+            });
         } catch (err) {
             const msg =
                 err instanceof Error ? err.message : tr("图片编码失败，请重试");
-            return await handleFailure(normalizedPath, msg);
+            return await handleFailure(
+                normalizedPath,
+                msg,
+                "encode_throw",
+                err,
+            );
         }
 
         if (!encoded || encoded.byteLength === 0) {
             return await handleFailure(
                 normalizedPath,
                 tr("图片编码失败，请重试"),
+                "encode_empty",
             );
         }
 
+        const copyToClipboard = Boolean(deps.shouldCopyOnSave());
         let writeRes: SaveScreenshotResult | undefined;
         try {
+            emitLog("info", "write_file_ipc_send", traceId, {
+                targetPath: normalizedPath,
+                byteLength: encoded.byteLength,
+                copyToClipboard,
+            });
             writeRes = await deps.writeScreenshotFile(normalizedPath, encoded, {
-                copyToClipboard: Boolean(deps.shouldCopyOnSave()),
+                copyToClipboard,
+            });
+            emitLog("info", "write_file_ipc_result", traceId, {
+                ok: Boolean(writeRes?.ok),
+                filePath: writeRes?.filePath || "",
+                error: writeRes?.error || "",
             });
         } catch (err) {
             const msg = err instanceof Error ? err.message : tr("保存文件失败");
-            return await handleFailure(normalizedPath, msg);
+            return await handleFailure(
+                normalizedPath,
+                msg,
+                "write_ipc_throw",
+                err,
+            );
         }
 
         if (writeRes?.ok) {
@@ -167,6 +275,10 @@ export function createClipSaveController(
                 `[SCREENSHOT_SAVE] File written to ${writeRes.filePath} (${encoded.byteLength} bytes)`,
             );
             console.log("[SCREENSHOT_COMPLETE] Successfully saved to disk");
+            emitLog("info", "save_success_close_clip", traceId, {
+                filePath: writeRes.filePath,
+                byteLength: encoded.byteLength,
+            });
             await deps.closeClip();
             return { status: "saved", filePath: writeRes.filePath };
         }
@@ -174,21 +286,40 @@ export function createClipSaveController(
         return await handleFailure(
             writeRes?.filePath || normalizedPath,
             writeRes?.error || tr("保存文件失败"),
+            "write_failed",
         );
     }
 
     async function runWithGuard(
-        fn: () => Promise<ClipSaveFlowResult>,
+        mode: "dialog" | "quick" | "direct",
+        fn: (traceId: string) => Promise<ClipSaveFlowResult>,
     ): Promise<ClipSaveFlowResult> {
+        const traceId = nextTraceId();
         if (saving) {
+            emitLog("warn", "save_busy_ignored", traceId, { mode });
             return { status: "busy" };
         }
         saving = true;
+        emitLog("info", "save_flow_begin", traceId, { mode });
         try {
-            return await fn();
+            const res = await fn(traceId);
+            emitLog("info", "save_flow_end", traceId, {
+                mode,
+                status: res.status,
+                filePath: res.filePath || "",
+                error: res.error || "",
+            });
+            return res;
         } catch (err) {
             console.error("[SCREENSHOT_SAVE_UNEXPECTED_ERROR]", err);
-            await safeShowClip();
+            emitLog(
+                "error",
+                "save_flow_unexpected_error",
+                traceId,
+                { mode },
+                err,
+            );
+            await safeShowClip(traceId, "unexpected_error");
             return {
                 status: "failed",
                 error: err instanceof Error ? err.message : tr("保存文件失败"),
@@ -201,18 +332,36 @@ export function createClipSaveController(
     async function saveWithDialog(
         explicitFormat?: string,
     ): Promise<ClipSaveFlowResult> {
-        return runWithGuard(async () => {
+        return runWithGuard("dialog", async (traceId) => {
             const format = normalizeClipSaveFormat(
                 explicitFormat ?? deps.getDefaultFormat(),
             );
+            emitLog("info", "save_with_dialog_prepare", traceId, {
+                explicitFormat: explicitFormat ?? "",
+                resolvedFormat: format,
+            });
             deps.hideSaveBar();
+            emitLog("info", "hide_clip_ipc_send", traceId, { mode: "dialog" });
             await deps.hideClip();
+            emitLog("info", "hide_clip_ipc_done", traceId, { mode: "dialog" });
             let chosenPath = "";
             try {
+                emitLog("info", "clip_save_ipc_send", traceId, { format });
                 chosenPath = await deps.requestSaveDialogPath(format);
+                emitLog("info", "clip_save_ipc_result", traceId, {
+                    hasPath: Boolean(chosenPath?.trim()),
+                    chosenPath: chosenPath || "",
+                });
             } catch (err) {
                 console.error("[SCREENSHOT_SAVE_DIALOG_IPC_ERROR]", err);
-                await safeShowClip();
+                emitLog(
+                    "error",
+                    "clip_save_ipc_throw",
+                    traceId,
+                    { format },
+                    err,
+                );
+                await safeShowClip(traceId, "dialog_ipc_error");
                 return {
                     status: "failed",
                     error:
@@ -220,25 +369,50 @@ export function createClipSaveController(
                 };
             }
             if (!chosenPath?.trim()) {
-                await safeShowClip();
+                emitLog("info", "clip_save_canceled", traceId, { format });
+                await safeShowClip(traceId, "dialog_canceled");
                 return { status: "canceled" };
             }
-            return await persistToPath(chosenPath, format);
+            return await persistToPath(chosenPath, format, traceId);
         });
     }
 
     async function runSave(): Promise<ClipSaveFlowResult> {
-        if (deps.isQuickSaveEnabled()) {
-            return runWithGuard(async () => {
+        const quickSave = Boolean(deps.isQuickSaveEnabled());
+        if (quickSave) {
+            return runWithGuard("quick", async (traceId) => {
                 const format = normalizeClipSaveFormat(deps.getDefaultFormat());
+                emitLog("info", "quick_save_prepare", traceId, {
+                    resolvedFormat: format,
+                });
                 deps.hideSaveBar();
+                emitLog("info", "hide_clip_ipc_send", traceId, {
+                    mode: "quick",
+                });
                 await deps.hideClip();
+                emitLog("info", "hide_clip_ipc_done", traceId, {
+                    mode: "quick",
+                });
                 let targetPath = "";
                 try {
+                    emitLog("info", "save_file_path_ipc_send", traceId, {
+                        format,
+                    });
                     targetPath = await deps.requestQuickSavePath(format);
+                    emitLog("info", "save_file_path_ipc_result", traceId, {
+                        hasPath: Boolean(targetPath?.trim()),
+                        targetPath: targetPath || "",
+                    });
                 } catch (err) {
                     console.error("[SCREENSHOT_QUICK_SAVE_PATH_ERROR]", err);
-                    await safeShowClip();
+                    emitLog(
+                        "error",
+                        "save_file_path_ipc_throw",
+                        traceId,
+                        { format },
+                        err,
+                    );
+                    await safeShowClip(traceId, "quick_path_ipc_error");
                     return {
                         status: "failed",
                         error:
@@ -248,10 +422,13 @@ export function createClipSaveController(
                     };
                 }
                 if (!targetPath?.trim()) {
-                    await safeShowClip();
+                    emitLog("info", "quick_save_empty_path_canceled", traceId, {
+                        format,
+                    });
+                    await safeShowClip(traceId, "quick_path_empty");
                     return { status: "canceled" };
                 }
-                return await persistToPath(targetPath, format);
+                return await persistToPath(targetPath, format, traceId);
             });
         }
         return saveWithDialog(deps.getDefaultFormat());
@@ -261,11 +438,11 @@ export function createClipSaveController(
         targetPath: string,
         preferredFormat?: string,
     ): Promise<ClipSaveFlowResult> {
-        return runWithGuard(async () => {
+        return runWithGuard("direct", async (traceId) => {
             const format = normalizeClipSaveFormat(
                 preferredFormat ?? deps.getDefaultFormat(),
             );
-            return await persistToPath(targetPath, format);
+            return await persistToPath(targetPath, format, traceId);
         });
     }
 
