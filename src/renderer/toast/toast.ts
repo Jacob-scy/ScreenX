@@ -152,3 +152,5 @@ function renderToast(payload: ToastPayload) {
 renderOn("toastShow", ([payload]) => {
     renderToast(payload);
 });
+
+renderSend("toastReady", []);

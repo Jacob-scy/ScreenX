@@ -70,7 +70,17 @@ import {
     view,
 } from "dkh-ui";
 import { mergeShapeStyleUpdate } from "../../../lib/annotation-defaults";
-import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
+import {
+    type ClipSaveFormat,
+    createClipSaveController,
+    normalizeClipSaveFormat,
+} from "../../../lib/clip-save-flow";
+import {
+    renderInvoke,
+    renderOn,
+    renderSend,
+    renderSendSync,
+} from "../../../lib/ipc";
 import { computeMacOverlayZoom } from "../../../lib/mac-capture-utils";
 import { typedEntries, typedKeys } from "../../../lib/utils";
 import type {
@@ -513,7 +523,9 @@ function showSaveBar(m: boolean) {
             opacity: 0,
             pointerEvents: "none",
         });
-        backHotkeyScope();
+        if (hotkeyScopes.at(-1) === "c_bar") {
+            backHotkeyScope();
+        }
     }
 }
 
@@ -1211,140 +1223,83 @@ async function runCopy() {
     toolsX.close.f();
 }
 // 保存
-function runSave() {
-    if (store.get("保存.快速保存")) {
-        type = store.get("保存.默认格式");
-        renderSend("clip_hide", []);
-        const p = renderSendSync("save_file_path", [type]);
-        if (p) {
-            save(p);
-        } else {
-            renderSend("clip_show", []);
+async function encodeClipImage(
+    format: ClipSaveFormat,
+): Promise<Uint8Array | null> {
+    if (format === "svg") {
+        return Buffer.from(getClipPhotoSVG());
+    }
+    if (format === "bmp") {
+        const nc = getClipPhoto();
+        const mainCtx = nc.getContext("2d")!;
+        const data = mainCtx.getImageData(0, 0, nc.width, nc.height);
+        const abgrArray = new Uint8Array(data.data.length);
+        for (let i = 0; i < data.data.length; i += 4) {
+            abgrArray[i] = data.data[i + 3];
+            abgrArray[i + 1] = data.data[i + 2];
+            abgrArray[i + 2] = data.data[i + 1];
+            abgrArray[i + 3] = data.data[i];
         }
-        return;
+        return bmp.encode({
+            data: Buffer.from(abgrArray),
+            width: data.width,
+            height: data.height,
+        }).data;
     }
-    showSaveBar(true);
-    const els = suffixList;
-    const type2N = saveTypeList;
-    for (const i of els) {
-        i.el.className = "";
+    let f: Blob | null = null;
+    const nc = getClipPhoto();
+    if (format === "png") {
+        f = await getBlob(nc, "image/png");
+    } else if (format === "jpg") {
+        f = await getBlob(nc, "image/jpeg");
+    } else if (format === "webp") {
+        f = await getBlob(nc, "image/webp");
     }
-    let i = type2N.indexOf(store.get("保存.默认格式"));
-    if (i < 0) i = 0;
-    els[i].el.className = "suffix_h";
-    toHotkeyScope("c_bar");
-    hotkeys("enter", "c_bar", () => {
-        els[i].el.click();
-        showSaveBar(false);
-    });
-    const l = type2N.length;
-    hotkeys("up", "c_bar", () => {
-        els[i % l].el.className = "";
-        i = i === 0 ? l - 1 : i - 1;
-        els[i % l].el.className = "suffix_h";
-    });
-    hotkeys("down", "c_bar", () => {
-        els[i % l].el.className = "";
-        i++;
-        els[i % l].el.className = "suffix_h";
-    });
-    hotkeys("esc", "c_bar", () => {
-        showSaveBar(false);
-    });
+    if (!f) {
+        return null;
+    }
+    return new Uint8Array(await f.arrayBuffer());
 }
-async function save(message: string) {
-    if (!message) {
-        renderSend("clip_show", []);
-        return;
-    }
-    const iType = message.split(".")?.pop()?.toLowerCase() as
-        | setting["保存"]["默认格式"]
-        | undefined;
-    const _type = iType && saveTypeList.includes(iType) ? iType : type;
 
-    const handleSaveError = async (targetPath: string, reason: string) => {
-        console.error("[SCREENSHOT_SAVE_ERROR]", targetPath, reason);
-        const action = renderSendSync("save_error_dialog", [
-            targetPath,
-            reason,
-        ]);
-        if (action === "retry") {
-            const nextPath = renderSendSync("clip_save", [_type]);
-            if (nextPath) {
-                await save(nextPath);
-            } else {
-                renderSend("clip_show", []);
-            }
-            return;
-        }
-        renderSend("clip_show", []);
-    };
-
-    if (_type !== "svg") store.set("保存.默认格式", _type);
-
-    let dataBuffer: Buffer;
-    try {
-        if (_type === "svg") dataBuffer = Buffer.from(getClipPhotoSVG());
-        else if (_type === "bmp") {
-            const nc = getClipPhoto();
-            const mainCtx = nc.getContext("2d")!;
-            const data = mainCtx.getImageData(0, 0, nc.width, nc.height);
-            const abgrArray = new Uint8Array(data.data.length);
-            for (let i = 0; i < data.data.length; i += 4) {
-                abgrArray[i] = data.data[i + 3];
-                abgrArray[i + 1] = data.data[i + 2];
-                abgrArray[i + 2] = data.data[i + 1];
-                abgrArray[i + 3] = data.data[i];
-            }
-            const arrayBuffer = bmp.encode({
-                data: Buffer.from(abgrArray),
-                width: data.width,
-                height: data.height,
-            }).data;
-            dataBuffer = arrayBuffer;
-        } else {
-            let f: Blob | null = null;
-            const nc = getClipPhoto();
-            if (_type === "png") {
-                f = await getBlob(nc, "image/png");
-            } else if (_type === "jpg") {
-                f = await getBlob(nc, "image/jpeg");
-            } else if (_type === "webp") {
-                f = await getBlob(nc, "image/webp");
-            }
-            if (!f) {
-                await handleSaveError(message, t("图片编码失败，请重试"));
-                return;
-            }
-            dataBuffer = Buffer.from(await f.arrayBuffer());
-            if (store.get("保存.保存并复制")) {
-                await writeImage(f); // todo tip
-            }
-        }
-    } catch (err) {
-        await handleSaveError(
-            message,
-            err instanceof Error ? err.message : t("图片编码失败，请重试"),
-        );
-        return;
-    }
-
-    const writeRes = renderSendSync("save_screenshot_file", [
-        message,
-        dataBuffer,
-    ]);
-    if (writeRes?.ok) {
-        console.log(
-            `[SCREENSHOT_SAVE] File written to ${writeRes.filePath} (${dataBuffer.length} bytes)`,
-        );
-        console.log("[SCREENSHOT_COMPLETE] Successfully saved to disk");
+const clipSaveController = createClipSaveController({
+    isQuickSaveEnabled: () => Boolean(store.get("保存.快速保存")),
+    getDefaultFormat: () =>
+        normalizeClipSaveFormat(store.get("保存.默认格式") || type),
+    setDefaultFormat: (fmt) => {
+        type = fmt;
+        store.set("保存.默认格式", fmt);
+    },
+    shouldCopyOnSave: () => Boolean(store.get("保存.保存并复制")),
+    hideSaveBar: () => {
+        showSaveBar(false);
+    },
+    hideClip: async () => {
+        await renderInvoke("clip_hide", []);
+    },
+    showClip: async () => {
+        await renderInvoke("clip_show", []);
+    },
+    closeClip: async () => {
         toolsX.close.f();
-    } else {
-        await handleSaveError(
-            writeRes?.filePath || message,
-            writeRes?.error || t("保存文件失败"),
-        );
-    }
+    },
+    requestQuickSavePath: async (format) => {
+        type = format;
+        return (await renderInvoke("save_file_path", [format])) || "";
+    },
+    requestSaveDialogPath: async (format) => {
+        type = format;
+        return (await renderInvoke("clip_save", [format])) || "";
+    },
+    encodeImage: encodeClipImage,
+    writeScreenshotFile: (filePath, data, options) =>
+        renderInvoke("save_screenshot_file", [filePath, data, options]),
+    showSaveErrorDialog: (targetPath, reason) =>
+        renderInvoke("save_error_dialog", [targetPath, reason]),
+    t,
+});
+
+function runSave() {
+    void clipSaveController.runSave();
 }
 
 function getClipPhotoSVG() {
@@ -3829,14 +3784,7 @@ const suffixList = saveTypeList.map((i) =>
         .add(i)
         .on("click", () => {
             type = i;
-            showSaveBar(false);
-            renderSend("clip_hide", []);
-            const filePath = renderSendSync("clip_save", [i]);
-            if (filePath) {
-                void save(filePath);
-            } else {
-                renderSend("clip_show", []);
-            }
+            void clipSaveController.saveWithDialog(i);
         }),
 );
 view().attr({ id: "suffix" }).add(suffixList).addInto(saveType);

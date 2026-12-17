@@ -28,6 +28,55 @@ const defaultFsDeps: SaveFsDeps = {
     },
 };
 
+const SUPPORTED_SAVE_FORMATS = ["png", "jpg", "webp", "bmp", "svg"] as const;
+export type SupportedSaveFormat = (typeof SUPPORTED_SAVE_FORMATS)[number];
+
+const SAVE_DIALOG_FILTER_MAP: Record<
+    SupportedSaveFormat,
+    { name: string; extensions: string[] }
+> = {
+    png: { name: "PNG (*.png)", extensions: ["png"] },
+    jpg: { name: "JPEG (*.jpg)", extensions: ["jpg", "jpeg"] },
+    webp: { name: "WebP (*.webp)", extensions: ["webp"] },
+    bmp: { name: "BMP (*.bmp)", extensions: ["bmp"] },
+    svg: { name: "SVG (*.svg)", extensions: ["svg"] },
+};
+
+/**
+ * 规范化截图保存格式：
+ * - 支持 png/jpg/webp/bmp/svg，将 jpeg 归并到 jpg
+ * - 空值或未知格式统一回退为 png，避免生成尾随点文件名或编码分支漏匹配
+ */
+export function normalizeSaveFormat(
+    raw: string | undefined,
+    fallback: SupportedSaveFormat = "png",
+): SupportedSaveFormat {
+    const cleaned = (raw ?? "").trim().replace(/^\./, "").toLowerCase();
+    if (cleaned === "jpeg") return "jpg";
+    if ((SUPPORTED_SAVE_FORMATS as readonly string[]).includes(cleaned)) {
+        return cleaned as SupportedSaveFormat;
+    }
+    return fallback;
+}
+
+/**
+ * 构造原生保存对话框的文件类型过滤器：
+ * 将首选格式置顶，并同时提供其余受支持格式供用户在系统对话框内直接切换。
+ */
+export function buildSaveDialogFilters(
+    preferredExt?: string,
+): { name: string; extensions: string[] }[] {
+    const primary = normalizeSaveFormat(preferredExt);
+    const ordered: SupportedSaveFormat[] = [
+        primary,
+        ...SUPPORTED_SAVE_FORMATS.filter((fmt) => fmt !== primary),
+    ];
+    return ordered.map((fmt) => ({
+        name: SAVE_DIALOG_FILTER_MAP[fmt].name,
+        extensions: [...SAVE_DIALOG_FILTER_MAP[fmt].extensions],
+    }));
+}
+
 /**
  * 解析截图默认保存目录：
  * - 优先使用用户配置的有效非空路径

@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import {
     type BaseWindow,
     BrowserWindow,
@@ -103,6 +103,8 @@ import {
 } from "./platform-defaults";
 import {
     buildQuickSaveFilePath,
+    buildSaveDialogFilters,
+    normalizeSaveFormat,
     resolveDefaultSaveDir,
     resolveDialogInitialDir,
     sanitizeSaveTargetFileName,
@@ -1500,11 +1502,11 @@ mainOn("mac_long_state", ([running]) => {
     }
 });
 
-mainOn("clip_show", () => {
+mainOn("clip_show", async () => {
     console.log(
         "[MAIN] Received clip_show message from renderer, executing fullScreen()",
     );
-    fullScreen();
+    await fullScreen();
 });
 mainOn("clip_switch_screen", async ([displayId]) => {
     if (process.platform !== "darwin") return;
@@ -1526,7 +1528,8 @@ mainOn("clip_ocr", ([img, type]) => {
 mainOn("clip_hide", async () => {
     hideClip();
 });
-mainOn("clip_save", async ([type]) => {
+mainOn("clip_save", async ([rawType]) => {
+    const type = normalizeSaveFormat(rawType);
     const initialDir = resolveDialogInitialDir(
         store.get("保存.保存路径.图片"),
         getPicturesDirSafe(),
@@ -1537,17 +1540,14 @@ mainOn("clip_save", async ([type]) => {
             defaultPath: initialDir
                 ? join(initialDir, `${getFileName()}.${type}`)
                 : `${getFileName()}.${type}`,
-            filters: [{ name: t("图像"), extensions: [type] }],
+            filters: buildSaveDialogFilters(type),
         });
-
-        if (!x.filePath) {
-            await fullScreen();
+        if (x.canceled || !x.filePath) {
             return "";
         }
         return x.filePath;
     } catch (error) {
         console.error("[CLIP_SAVE_DIALOG_ERROR]", error);
-        await fullScreen();
         return "";
     }
 });
@@ -2223,8 +2223,12 @@ function exitFullScreen() {
         }
     }
     if (shouldKeepClip()) {
-        win?.setSimpleFullScreen(false);
-        win?.hide();
+        if (win && !win.isDestroyed()) {
+            if (isMac) {
+                win.setSimpleFullScreen(false);
+            }
+            win.hide();
+        }
         clipWindowState.reloadWindow();
     } else {
         clipWindowState.closeWindow();
@@ -2238,8 +2242,13 @@ function exitFullScreen() {
 function hideClip() {
     clipEscapeController.deactivate();
     const win = clipWindowState.getWindow();
-    win?.setSimpleFullScreen(false);
-    win?.hide();
+    if (!win || win.isDestroyed()) return;
+    if (isMac) {
+        win.setSimpleFullScreen(false);
+    } else {
+        win.setAlwaysOnTop(false);
+    }
+    win.hide();
 }
 
 /** 快速截屏 */
@@ -3230,13 +3239,60 @@ function getFileName() {
 }
 
 let toastWindow: BrowserWindow | null = null;
+let pendingToastDelivery: (() => void) | null = null;
+
+function fallbackSaveNotification(payload: ToastPayload) {
+    try {
+        if (process.platform === "win32" && tray && !tray.isDestroyed()) {
+            tray.displayBalloon({
+                iconType: "info",
+                title: payload.title,
+                content: payload.body,
+            });
+            return;
+        }
+        if (Notification.isSupported()) {
+            const notification = new Notification({
+                title: payload.title,
+                body: payload.body,
+                icon: join(runPath, "assets/logo/64x64.png"),
+            });
+            if (payload.filePath) {
+                const targetPath = payload.filePath;
+                notification.on("click", () => {
+                    if (existsSync(targetPath)) {
+                        shell.showItemInFolder(targetPath);
+                    }
+                });
+            }
+            notification.show();
+        }
+    } catch (err) {
+        console.warn("[TOAST_FALLBACK_NOTIFY_ERROR]", err);
+    }
+}
+
+mainOn("toastReady", (_, event) => {
+    if (
+        toastWindow &&
+        !toastWindow.isDestroyed() &&
+        toastWindow.webContents.id === event.sender.id &&
+        pendingToastDelivery
+    ) {
+        pendingToastDelivery();
+    }
+});
 
 function showToastWindow(payload: ToastPayload) {
     try {
+        pendingToastDelivery = null;
         if (toastWindow && !toastWindow.isDestroyed()) {
             toastWindow.close();
         }
-        const workArea = screen.getPrimaryDisplay().workArea;
+        const display =
+            screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) ||
+            screen.getPrimaryDisplay();
+        const workArea = display.workArea;
         const width = 400;
         const height = 122;
         const win = new BrowserWindow({
@@ -3260,19 +3316,49 @@ function showToastWindow(payload: ToastPayload) {
             },
         });
         toastWindow = win;
+        let delivered = false;
+        const deliverToast = () => {
+            if (delivered || win.isDestroyed()) return;
+            delivered = true;
+            if (pendingToastDelivery === deliverToast) {
+                pendingToastDelivery = null;
+            }
+            mainSend(win.webContents, "toastShow", [payload]);
+            win.setAlwaysOnTop(true, "screen-saver");
+            win.moveTop();
+            win.showInactive();
+            console.log(
+                `[SAVE_TOAST_SHOWN] title=${payload.title} filePath=${payload.filePath || ""}`,
+            );
+        };
+        pendingToastDelivery = deliverToast;
         win.on("closed", () => {
+            if (pendingToastDelivery === deliverToast) {
+                pendingToastDelivery = null;
+            }
             if (toastWindow === win) {
                 toastWindow = null;
             }
         });
+        win.webContents.once(
+            "did-fail-load",
+            (_e, errorCode, errorDescription) => {
+                console.warn(
+                    `[TOAST_WINDOW_LOAD_FAIL] code=${errorCode} desc=${errorDescription}`,
+                );
+                if (!win.isDestroyed()) {
+                    win.close();
+                }
+                fallbackSaveNotification(payload);
+            },
+        );
         rendererPath(win, "toast.html");
         win.webContents.once("did-finish-load", () => {
-            if (win.isDestroyed()) return;
-            mainSend(win.webContents, "toastShow", [payload]);
-            win.showInactive();
+            deliverToast();
         });
     } catch (error) {
         console.warn("[TOAST_WINDOW_ERROR]", error);
+        fallbackSaveNotification(payload);
     }
 }
 
@@ -3341,7 +3427,8 @@ mainOn("windowShow", (_, e) => {
     BrowserWindow.fromWebContents(e.sender)?.show();
 });
 
-mainOn("save_file_path", async ([type]) => {
+mainOn("save_file_path", async ([rawType]) => {
+    const type = normalizeSaveFormat(rawType);
     const effectiveDir = resolveDefaultSaveDir(
         store.get("保存.保存路径.图片"),
         getPicturesDirSafe(),
@@ -3359,22 +3446,32 @@ mainOn("save_file_path", async ([type]) => {
             defaultPath: dialogDir
                 ? join(dialogDir, `${getFileName()}.${type}`)
                 : `${getFileName()}.${type}`,
-            filters: [{ name: t("图像"), extensions: [type] }],
+            filters: buildSaveDialogFilters(type),
         });
-        return x.filePath || "";
+        return x.canceled ? "" : x.filePath || "";
     } catch (error) {
         console.error("[SAVE_FILE_PATH_DIALOG_ERROR]", error);
         return "";
     }
 });
 
-mainOn("save_screenshot_file", ([filePath, data]) => {
+mainOn("save_screenshot_file", ([filePath, data, options]) => {
     const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
     const res = writeScreenshotBuffer(filePath, buf);
     if (res.ok) {
         console.log(
             `[SCREENSHOT_SAVE] File written to ${res.filePath} (${buf.byteLength} bytes)`,
         );
+        if (options?.copyToClipboard) {
+            try {
+                const img = nativeImage.createFromBuffer(Buffer.from(buf));
+                if (!img.isEmpty()) {
+                    clipboard.writeImage(img);
+                }
+            } catch (copyErr) {
+                console.warn("[SCREENSHOT_SAVE_COPY_WARN]", copyErr);
+            }
+        }
         store.set("保存.保存路径.图片", dirname(res.filePath));
         noti(res.filePath);
     } else {

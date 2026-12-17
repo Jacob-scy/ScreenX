@@ -1,5 +1,3 @@
-// biome-ignore format:
-const fs = require("node:fs") as typeof import("fs");
 import {
     type ElType,
     addClass,
@@ -18,7 +16,12 @@ import xtranslator from "xtranslator";
 import store from "../../../lib/store/renderStore";
 import { Class, cssVar, getImgUrl, initStyle, setTitle } from "../root/root";
 
-import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
+import {
+    renderInvoke,
+    renderOn,
+    renderSend,
+    renderSendSync,
+} from "../../../lib/ipc";
 import { t } from "../../../lib/translate/translate";
 import type { DingStart, Dire } from "../../ShareTypes";
 import type { IconType } from "../../iconTypes";
@@ -550,7 +553,7 @@ async function copy(id: string) {
     const buf = Buffer.from(await blob.arrayBuffer());
     clipboard.writeImage(nativeImage.createFromBuffer(buf));
 }
-function save(id: string) {
+async function save(id: string) {
     const b = Buffer.from(
         getUrl(id).replace(/^data:image\/\w+;base64,/, ""),
         "base64",
@@ -558,13 +561,18 @@ function save(id: string) {
     renderSend("windowTopest", [false]);
     let savePath = "";
     try {
-        savePath = renderSendSync("save_file_path", ["png"]);
+        savePath = (await renderInvoke("save_file_path", ["png"])) || "";
     } finally {
         renderSend("windowTopest", [true]);
     }
     if (!savePath) return;
-    fs.writeFileSync(savePath, b);
-    renderSend("ok_save", [savePath]);
+    const writeRes = await renderInvoke("save_screenshot_file", [savePath, b]);
+    if (!writeRes?.ok) {
+        await renderInvoke("save_error_dialog", [
+            writeRes?.filePath || savePath,
+            writeRes?.error || t("保存文件失败"),
+        ]);
+    }
 }
 function edit(id: string) {
     const b = Buffer.from(
