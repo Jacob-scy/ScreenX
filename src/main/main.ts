@@ -2522,6 +2522,7 @@ const dingClickThroughController = createDingClickThroughController({
     unregisterShortcut: (key) => globalShortcut.unregister(key),
     applyIgnoreMouseEvents: (ignore) => {
         for (const [_, win] of dingwindowList.entries()) {
+            if (win.win.isDestroyed()) continue;
             if (isMac) {
                 win.win.setIgnoreMouseEvents(
                     ignore,
@@ -2539,6 +2540,7 @@ const dingPollingLoop = createDingPollingLoop({
     onTick: () => {
         const nowXY = screen.getCursorScreenPoint();
         for (const [_, win] of dingwindowList.entries()) {
+            if (win.win.isDestroyed()) continue;
             const b = win.win.getBounds();
             mainSend(win.win.webContents, "dingMouse", [
                 nowXY.x - b.x,
@@ -2822,7 +2824,16 @@ async function createMainWindow(op: MainWinType) {
         console.log("[MAIN_WINDOW_SHOW]");
     });
 
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearResizeTimer = () => {
+        if (resizeTimer !== null) {
+            clearTimeout(resizeTimer);
+            resizeTimer = null;
+        }
+    };
+
     mainWindow.on("close", () => {
+        clearResizeTimer();
         store.set("主页面大小", [
             mainWindow.getNormalBounds().width,
             mainWindow.getNormalBounds().height,
@@ -2834,15 +2845,20 @@ async function createMainWindow(op: MainWinType) {
     });
 
     mainWindow.on("closed", () => {
+        clearResizeTimer();
         delete mainWindowL[windowName];
     });
 
     // 浏览器大小适应
     mainWindow.on("resize", () => {
-        setTimeout(() => {
+        clearResizeTimer();
+        resizeTimer = setTimeout(() => {
+            resizeTimer = null;
+            const entry = mainWindowL[windowName];
+            if (mainWindow.isDestroyed() || !entry) return;
             for (const i of mainWindow.contentView.children) {
                 if (i.getBounds().width !== 0)
-                    setViewSize(i, mainWindow, mainWindowL[windowName].browser);
+                    setViewSize(i, mainWindow, entry.browser);
             }
         }, 0);
     });
@@ -2911,9 +2927,14 @@ async function createSettingWindow(initialTab?: string) {
 
     if (dev) settingWindow.webContents.openDevTools();
 
+    settingWindow.on("closed", () => {
+        settingWindow = null;
+    });
+
     settingWindow.webContents.on("did-finish-load", () => {
-        settingWindow?.webContents.setZoomFactor(store.get("全局.缩放") || 1.0);
-        if (initialTab && settingWindow && !settingWindow.isDestroyed()) {
+        if (!settingWindow || settingWindow.isDestroyed()) return;
+        settingWindow.webContents.setZoomFactor(store.get("全局.缩放") || 1.0);
+        if (initialTab) {
             mainSend(settingWindow.webContents, "settingSelectTab", [
                 initialTab,
             ]);
