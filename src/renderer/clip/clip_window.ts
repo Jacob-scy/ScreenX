@@ -3496,7 +3496,14 @@ const toolsX: Record<功能, { el: ElType<HTMLElement>; f: () => void }> = {
 
 for (const [_, { el, f }] of Object.entries(toolsX)) {
     el.on("pointerup", (e) => {
-        if (e.target === el.el)
+        const target = e.target as HTMLElement | null;
+        if (
+            target === el.el ||
+            (target !== null &&
+                el.el.contains(target) &&
+                !target.classList.contains("side_select") &&
+                !target.closest(".side_select_menu"))
+        )
             if (e.button === 0) {
                 f();
             } else if (e.button === 1) {
@@ -3767,6 +3774,25 @@ toolBarEl.addInto();
 whEl.addInto();
 longTip.el.addInto();
 longPreview.addInto();
+
+const alwaysCloseBtn = iconEl("close")
+    .attr({
+        id: "clip_always_close",
+        title: `${t("关闭")} (Esc)`,
+        role: "button",
+    })
+    .class(Class.glassBar)
+    .on("pointerdown", (e) => {
+        e.stopPropagation();
+    })
+    .on("pointerup", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void closeWin();
+    })
+    .addInto();
+void alwaysCloseBtn;
 
 const centerBarEl = view()
     .attr({ id: "center_bar" })
@@ -4495,6 +4521,59 @@ if (process.platform === "darwin") {
                 positionMacClipToolbar();
                 hisPush();
             }
+        },
+        true,
+    );
+} else {
+    window.addEventListener(
+        "keydown",
+        (e) => {
+            if (e.key !== "Escape") return;
+            const target = e.target as HTMLElement | null;
+            const isInput =
+                target?.isContentEditable ||
+                target?.tagName === "INPUT" ||
+                target?.tagName === "TEXTAREA" ||
+                target?.tagName === "SELECT";
+            const activeObj = fabricCanvas?.getActiveObject();
+            const isEditingText = Boolean(
+                activeObj &&
+                    "isEditing" in activeObj &&
+                    (activeObj as IText).isEditing,
+            );
+            if (isEditingText) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                (activeObj as IText).exitEditing();
+                fabricCanvas.discardActiveObject();
+                fabricCanvas.requestRenderAll();
+                return;
+            }
+            if (isInput) {
+                target?.blur();
+                return;
+            }
+            if (longRunning) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                void stopLong();
+                return;
+            }
+            if (hotkeys.getScope() === "c_bar") {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                showSaveBar(false);
+                return;
+            }
+            if (hotkeys.getScope() === "drawing") {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                setEditType("select", "draw");
+                return;
+            }
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            void closeWin();
         },
         true,
     );

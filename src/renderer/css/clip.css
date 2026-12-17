@@ -818,3 +818,36 @@ html[data-platform="darwin"] .mac_stroke_btn {
 #draw_filters_bs > div:hover {
     background-color: var(--hover-color);
 }
+
+#clip_always_close {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 9999;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    pointer-events: auto !important;
+    opacity: 0.92 !important;
+    box-shadow: var(--shadow);
+    border: 1px solid color-mix(in srgb, var(--font-color) 16%, transparent);
+    transition: transform var(--transition-fast), background-color
+        var(--transition-fast), opacity var(--transition-fast);
+}
+#clip_always_close > .icon {
+    width: 18px;
+    height: 18px;
+    pointer-events: none;
+}
+#clip_always_close:hover {
+    opacity: 1 !important;
+    background-color: #e53935;
+    transform: scale(1.06);
+}
+#clip_always_close:active {
+    transform: scale(0.96);
+}

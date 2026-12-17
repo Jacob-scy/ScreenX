@@ -75,6 +75,7 @@ import type {
     translateWinType,
     功能,
 } from "../ShareTypes";
+import { createClipEscapeController } from "./clip-escape-controller";
 import { createClipWindowState } from "./clip-window-state";
 import {
     createDingClickThroughController,
@@ -1222,6 +1223,7 @@ function setMenu() {
 }
 
 app.on("will-quit", () => {
+    clipEscapeController.deactivate();
     globalShortcut.unregisterAll();
     rmR(tmpDir);
 });
@@ -1307,6 +1309,17 @@ const clipWindowState = createClipWindowState({
         console.log(
             `[CLIP_WINDOW_LOAD] did-finish-load SUCCESS url=${_clipWindow.webContents.getURL()} isLoading=${_clipWindow.webContents.isLoading()} webContentsId=${_clipWindow.webContents.id} windowId=${_clipWindow.id}`,
         );
+    },
+});
+const clipEscapeController = createClipEscapeController({
+    registerGlobalEscape: (handler) =>
+        globalShortcut.register("Escape", handler),
+    unregisterGlobalEscape: () => {
+        globalShortcut.unregister("Escape");
+    },
+    onEscapeClose: () => {
+        console.log("[CLIP_GLOBAL_ESCAPE] Closing unfocused capture overlay");
+        exitFullScreen();
     },
 });
 const getClipWin = () => clipWindowState.getReadyWindow();
@@ -2028,8 +2041,11 @@ async function fullScreen(requestId?: string, targetDisplayId?: number) {
         });
         win.setAlwaysOnTop(true, "screen-saver");
         win.show();
+        win.moveTop();
         win.focus();
+        win.webContents.focus();
     }
+    clipEscapeController.activate(win);
     console.log(
         `[CLIP_WINDOW_BOUNDS] requestId=${requestId || "unknown"} bounds=[${nearestScreen.bounds.x},${nearestScreen.bounds.y},${nearestScreen.bounds.width},${nearestScreen.bounds.height}] scaleFactor=${nearestScreen.scaleFactor}`,
     );
@@ -2106,6 +2122,7 @@ async function sendCaptureEvent(
 function exitFullScreen() {
     const timestamp = new Date().toISOString();
     console.log(`[${timestamp}][MAIN] SCREENSHOT_OVERLAY_CLOSE`);
+    clipEscapeController.deactivate();
     const win = clipWindowState.getWindow();
     if (isMac) {
         macLongScreenshotRunning = false;
@@ -2127,6 +2144,7 @@ function exitFullScreen() {
 
 /** 隐藏截屏窗口 */
 function hideClip() {
+    clipEscapeController.deactivate();
     const win = clipWindowState.getWindow();
     win?.setSimpleFullScreen(false);
     win?.hide();
