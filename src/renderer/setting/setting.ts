@@ -30,7 +30,12 @@ import {
 import type { GetValue, SettingPath } from "../../../lib/store/renderStore";
 import store from "../../../lib/store/renderStore";
 import { getLanName, getLans, lan, t } from "../../../lib/translate/translate";
-import type { GithubUrlType, setting, 功能 } from "../../ShareTypes";
+import type {
+    GithubUrlType,
+    ShortcutStatusEntry,
+    setting,
+    功能,
+} from "../../ShareTypes";
 import {
     Class,
     cssColor,
@@ -490,6 +495,51 @@ const s: Partial<settingItem<SettingPath>> = {
         el: () => input(),
     },
     // 代码提示
+    "保存.保存路径.图片": {
+        name: "默认保存目录",
+        desc: "截屏保存的默认文件夹位置，留空时默认使用系统图片目录",
+        el: () => {
+            const fallbackDir = renderSendSync("getDefaultPicturesDir", []);
+            const pathInput = xPath(true);
+            const openBtn = button(noI18n(t("打开目录"))).on("click", () => {
+                const target = pathInput.gv.trim() || fallbackDir;
+                if (target) {
+                    const ok = renderSendSync("openSavedFolder", [target]);
+                    if (!ok) {
+                        alert(`${t("保存目录不存在或不可访问：")}${target}`);
+                    }
+                }
+            });
+            const hint = comment("").style({ margin: "0" });
+            const updateHint = (val: string) => {
+                const effective = val.trim() || fallbackDir;
+                hint.sv(
+                    effective
+                        ? `${t("当前实际保存目录：")}${effective}`
+                        : t("未设置默认保存目录"),
+                );
+            };
+            pathInput.on("input", () => {
+                updateHint(pathInput.gv);
+                wrap.el.dispatchEvent(new CustomEvent("input"));
+            });
+            const wrap = view("y")
+                .style({ alignItems: "flex-end", gap: "4px" })
+                .add([
+                    xGroup("x")
+                        .style({ alignItems: "center" })
+                        .add([pathInput, openBtn]),
+                    hint,
+                ])
+                .bindGet(() => pathInput.gv)
+                .bindSet((v: string) => {
+                    const displayVal = v || fallbackDir;
+                    pathInput.sv(displayVal);
+                    updateHint(displayVal);
+                });
+            return wrap;
+        },
+    },
     "保存.默认格式": {
         name: "截屏默认格式",
         el: (v) =>
@@ -1455,6 +1505,7 @@ const xs: Record<
         el: () => {
             const configPath = renderSendSync("userDataPath", []);
             const runPath = renderSendSync("runPath", []);
+            const portableMode = renderSendSync("isPortableMode", []);
             const portablePath = path.join(runPath, "portable");
 
             const portableConfigBtn = button("改为便携版");
@@ -1465,7 +1516,7 @@ const xs: Record<
                         "配置目录：",
                         "",
                         pathEl(configPath),
-                        fs.existsSync(portablePath)
+                        portableMode || fs.existsSync(portablePath)
                             ? "便携版"
                             : portableConfigBtn,
                     ]),
@@ -1575,6 +1626,7 @@ const main: {
             {
                 title: "保存设置",
                 settings: [
+                    "保存.保存路径.图片",
                     "快速截屏.路径",
                     "保存.默认格式",
                     "保存.保存并复制",
@@ -3907,51 +3959,169 @@ function hotkeyP(icon: IconType | "" = "") {
     h.on("input", () => el.el.dispatchEvent(new CustomEvent("input")));
     return el;
 }
+let shortcutStatuses: Record<string, ShortcutStatusEntry> =
+    renderSendSync("getShortcutStatuses", []) || {};
+const shortcutStatusUpdaters = new Set<() => void>();
+
+function refreshShortcutStatusViews() {
+    for (const fn of shortcutStatusUpdaters) {
+        try {
+            fn();
+        } catch {}
+    }
+}
+
+renderOn("shortcutStatusUpdated", ([next]) => {
+    shortcutStatuses = next || {};
+    refreshShortcutStatusViews();
+});
+
+function getShortcutStatusBadgeInfo(entry?: ShortcutStatusEntry): {
+    label: string;
+    className: string;
+    failed: boolean;
+    reason: string;
+} {
+    if (!entry || entry.status === "unset") {
+        return {
+            label: t("未设置"),
+            className: "shortcut_badge_unset",
+            failed: false,
+            reason: "",
+        };
+    }
+    if (entry.status === "failed") {
+        return {
+            label: t("注册失败"),
+            className: "shortcut_badge_failed",
+            failed: true,
+            reason: t(entry.reason || "可能已被其他程序占用或组合键无效"),
+        };
+    }
+    return {
+        label: t("已生效"),
+        className: "shortcut_badge_ok",
+        failed: false,
+        reason: "",
+    };
+}
+
+function createShortcutConflictBanner() {
+    const banner = view("y").class("shortcut_conflict_banner");
+    const renderBanner = () => {
+        const failedList = Object.values(shortcutStatuses).filter(
+            (entry) => entry.status === "failed",
+        );
+        if (failedList.length === 0) {
+            banner.clear().style({ display: "none" });
+            return;
+        }
+        const summary = failedList
+            .map((entry) => `${t(entry.name)} (${entry.key})`)
+            .join("、");
+        banner
+            .clear()
+            .style({ display: "flex" })
+            .add([
+                p(t("部分全局快捷键注册失败，尚未生效"), true).style({
+                    fontWeight: "600",
+                    margin: "0",
+                }),
+                p(
+                    t(
+                        "以下快捷键可能被其他程序占用或格式无效，请修改：$1",
+                    ).replace("$1", summary),
+                    true,
+                ).style({
+                    fontSize: "0.9em",
+                    margin: "0",
+                }),
+            ]);
+    };
+    renderBanner();
+    shortcutStatusUpdaters.add(renderBanner);
+    return banner;
+}
+
 function hotkeyX(
     x: [keyof setting["快捷键"], "1"] | [功能, "2"],
     icon: IconType | "" = "",
 ) {
+    const statusId = x[1] === "1" ? `快捷键.${x[0]}` : `全局工具快捷键.${x[0]}`;
     const h = hotkey();
     let lastValidKey = "";
-    let tipTimer: ReturnType<typeof setTimeout> | undefined;
+    let transientError = "";
+    const badge = ele("span").class("shortcut_status_badge");
     const tip = txt("", true).style({
         color: "#e53935",
-        fontSize: "0.8em",
+        fontSize: "0.82em",
         display: "none",
     });
-    const clearTip = () => {
-        if (tipTimer) clearTimeout(tipTimer);
-        tip.sv("").style({ display: "none" });
-    };
-    const row = xGroup().add([icon ? view().add(iconEl(icon)) : "", h]);
+    const row = xGroup()
+        .style({ alignItems: "center" })
+        .add([icon ? view().add(iconEl(icon)) : "", h, badge]);
     const el = view("y")
         .style({ alignItems: "flex-end", gap: "4px" })
-        .add([row, tip])
-        .bindGet(() => h.gv)
-        .bindSet((v: string) => {
-            lastValidKey = v ?? "";
-            clearTip();
-            h.sv(lastValidKey);
-        });
+        .add([row, tip]);
+
+    const syncStatusUI = () => {
+        const entry = shortcutStatuses[statusId];
+        const info = getShortcutStatusBadgeInfo(entry);
+        badge.el.className = `shortcut_status_badge ${info.className}`;
+        badge.sv(info.label);
+        const parentRow = el.el.closest("[data-name]") as HTMLElement | null;
+        if (transientError) {
+            el.el.classList.add("hotkey_failed_box");
+            parentRow?.classList.add("hotkey_row_failed");
+            tip.sv(transientError).style({ display: "block" });
+        } else if (info.failed) {
+            el.el.classList.add("hotkey_failed_box");
+            parentRow?.classList.add("hotkey_row_failed");
+            tip.sv(`${t("注册失败")}：${info.reason}`).style({
+                display: "block",
+            });
+        } else {
+            el.el.classList.remove("hotkey_failed_box");
+            parentRow?.classList.remove("hotkey_row_failed");
+            tip.sv("").style({ display: "none" });
+        }
+    };
+
+    shortcutStatusUpdaters.add(syncStatusUI);
+
+    el.bindGet(() => h.gv).bindSet((v: string) => {
+        lastValidKey = v ?? "";
+        transientError = "";
+        h.sv(lastValidKey);
+        syncStatusUI();
+    });
+
     h.on("input", () => {
         const nextKey = h.gv;
         const ok =
             x[1] === "1"
                 ? renderSendSync("hotkey", ["快捷键", x[0], nextKey])
                 : renderSendSync("hotkey", ["快捷键2", x[0], nextKey]);
+        shortcutStatuses = renderSendSync("getShortcutStatuses", []) || {};
         if (ok) {
             lastValidKey = nextKey;
-            clearTip();
+            transientError = "";
+            refreshShortcutStatusViews();
             el.el.dispatchEvent(new CustomEvent("input"));
         } else {
             h.sv(lastValidKey);
-            if (tipTimer) clearTimeout(tipTimer);
-            tip.sv(t("快捷键已被占用或格式无效")).style({ display: "block" });
-            tipTimer = setTimeout(() => {
-                tip.sv("").style({ display: "none" });
-            }, 4000);
+            const entry = shortcutStatuses[statusId];
+            const reason = t(
+                entry?.reason || "可能已被其他程序占用或组合键无效",
+            );
+            transientError = t("快捷键「$1」注册失败：$2（未保存）")
+                .replace("$1", nextKey)
+                .replace("$2", reason);
+            refreshShortcutStatusViews();
         }
     });
+
+    queueMicrotask(() => syncStatusUI());
     return el;
 }
 
@@ -4191,6 +4361,14 @@ function renderMacShortcutsPage() {
                 );
                 const hk = hotkey();
                 hk.sv(currentVal);
+                const statusId = row.globalKind
+                    ? row.globalKind[0] === "1"
+                        ? `快捷键.${row.globalKind[1]}`
+                        : `全局工具快捷键.${row.globalKind[1]}`
+                    : "";
+                const statusBadge = statusId
+                    ? ele("span").class("shortcut_status_badge")
+                    : null;
                 const conflictMsg = ele("span")
                     .class("mac_sc_conflict_msg")
                     .style({ display: "none" });
@@ -4215,13 +4393,27 @@ function renderMacShortcutsPage() {
                                       row.globalKind[1],
                                       nextVal,
                                   ]);
+                        shortcutStatuses =
+                            renderSendSync("getShortcutStatuses", []) || {};
                         if (!ok) {
                             rowEl.el.classList.add("mac_sc_row_conflict");
                             conflictMsg
                                 .clear()
-                                .add(noI18n(t("快捷键已被占用，已恢复原配置")))
+                                .add(
+                                    noI18n(
+                                        t("快捷键「$1」注册失败：$2（未保存）")
+                                            .replace("$1", nextVal)
+                                            .replace(
+                                                "$2",
+                                                t(
+                                                    "可能已被其他程序占用或组合键无效",
+                                                ),
+                                            ),
+                                    ),
+                                )
                                 .style({ display: "inline" });
                             hk.sv(String(getSet(row.path) ?? ""));
+                            refreshShortcutStatusViews();
                             return;
                         }
                     }
@@ -4231,6 +4423,7 @@ function renderMacShortcutsPage() {
                     resetBtn.style({
                         visibility: nextVal === defVal ? "hidden" : "visible",
                     });
+                    refreshShortcutStatusViews();
                 };
 
                 hk.on("input", () => {
@@ -4260,6 +4453,7 @@ function renderMacShortcutsPage() {
                                                         : t("截屏内"),
                                                 ),
                                             ),
+                                        ...(statusBadge ? [statusBadge] : []),
                                     ]),
                                 conflictMsg,
                             ]),
@@ -4267,6 +4461,30 @@ function renderMacShortcutsPage() {
                         hk,
                         resetBtn,
                     ]);
+                if (statusId && statusBadge) {
+                    const syncMacRow = () => {
+                        const info = getShortcutStatusBadgeInfo(
+                            shortcutStatuses[statusId],
+                        );
+                        statusBadge.el.className = `shortcut_status_badge ${info.className}`;
+                        statusBadge.sv(info.label);
+                        if (info.failed) {
+                            rowEl.el.classList.add("mac_sc_row_conflict");
+                            if (conflictMsg.el.style.display === "none") {
+                                conflictMsg
+                                    .clear()
+                                    .add(
+                                        noI18n(
+                                            `${t("注册失败")}：${info.reason}`,
+                                        ),
+                                    )
+                                    .style({ display: "inline" });
+                            }
+                        }
+                    };
+                    syncMacRow();
+                    shortcutStatusUpdaters.add(syncMacRow);
+                }
                 card.add(rowEl);
             }
 
@@ -4288,7 +4506,7 @@ function renderMacShortcutsPage() {
     });
     renderRows("");
 
-    mainView.add([topBar, listContainer]);
+    mainView.add([createShortcutConflictBanner(), topBar, listContainer]);
 }
 
 async function showPage(page: (typeof main)[0] | undefined) {
@@ -4296,6 +4514,8 @@ async function showPage(page: (typeof main)[0] | undefined) {
         console.warn("Page not found");
         return;
     }
+    shortcutStatusUpdaters.clear();
+    shortcutStatuses = renderSendSync("getShortcutStatuses", []) || {};
     mainView.clear();
     mainViewP.el.scrollTop = 0;
     mainView.add(ele("h1").add(noI18n(page.pageName)));
@@ -4303,6 +4523,9 @@ async function showPage(page: (typeof main)[0] | undefined) {
     if (isMacPlatform && page.pageName === t("快捷键")) {
         renderMacShortcutsPage();
         return;
+    }
+    if (page.pageName === t("快捷键")) {
+        mainView.add(createShortcutConflictBanner());
     }
     if (page.settings) {
         for (const setting of page.settings) {
@@ -4650,6 +4873,44 @@ addStyle({
         fontSize: "12px !important",
         color: "var(--font-color-l)",
         whiteSpace: "nowrap",
+    },
+    ".shortcut_conflict_banner": {
+        padding: "10px 14px",
+        borderRadius: "8px",
+        background: "rgba(229, 57, 53, 0.12)",
+        border: "1px solid rgba(229, 57, 53, 0.45)",
+        color: "#c62828",
+        gap: "4px",
+        marginBlock: "10px",
+    },
+    ".shortcut_status_badge": {
+        fontSize: "11.5px",
+        fontWeight: 600,
+        padding: "2px 8px",
+        borderRadius: "999px",
+        whiteSpace: "nowrap",
+    },
+    ".shortcut_badge_ok": {
+        background: "rgba(46, 125, 50, 0.14)",
+        color: "#2e7d32",
+    },
+    ".shortcut_badge_failed": {
+        background: "rgba(229, 57, 53, 0.16)",
+        color: "#c62828",
+    },
+    ".shortcut_badge_unset": {
+        background: "var(--hover-color)",
+        color: "var(--font-color-l)",
+    },
+    ".hotkey_row_failed": {
+        background: "rgba(229, 57, 53, 0.08)",
+        borderInlineStart: "3px solid #e53935",
+        paddingInline: "10px",
+        paddingBlock: "6px",
+        borderRadius: "8px",
+    },
+    ".hotkey_failed_box .b-like": {
+        borderColor: "#e53935",
     },
 });
 

@@ -46,6 +46,10 @@ import { homedir, release, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import url from "node:url";
 import main, { matchFitLan } from "xtranslator";
+import {
+    DEFAULT_ANNOTATION_ATTRS,
+    DEFAULT_SHAPE_PROPS,
+} from "../../lib/annotation-defaults";
 import { githubMirrorList } from "../../lib/github_mirror";
 import {
     mainOn,
@@ -71,10 +75,12 @@ import type {
     EditToolsType,
     GithubUrlType,
     MainWinType,
+    ToastPayload,
     setting,
     translateWinType,
     功能,
 } from "../ShareTypes";
+import { createClipEscapeController } from "./clip-escape-controller";
 import { createClipWindowState } from "./clip-window-state";
 import {
     createDingClickThroughController,
@@ -96,38 +102,47 @@ import {
     sanitizeSaveFileName,
 } from "./platform-defaults";
 import {
+    buildQuickSaveFilePath,
+    resolveDefaultSaveDir,
+    resolveDialogInitialDir,
+    sanitizeSaveTargetFileName,
+    writeScreenshotBuffer,
+} from "./save-manager";
+import { createShortcutRegistry } from "./shortcut-registry";
+import {
     LATEST_META_URLS,
     RELEASE_PAGE_URL,
     evaluateLatestUpdate,
     versionCompare,
 } from "./update-check";
+import { resolveUserDataPath } from "./user-data-path";
 
 app.setName("ScreenX");
+if (process.platform === "win32") {
+    app.setAppUserModelId("com.personal.screenx");
+}
 
 const runPath = join(resolve(__dirname, ""), "../../");
 const tmpDir = join(tmpdir(), "ScreenX");
 
-// 自定义用户路径
+// 自定义用户路径 / 便携版隔离（检测 exe 同目录 portable.flag -> ./data）
+const resolvedUserData = resolveUserDataPath({
+    argv: process.argv.slice(1),
+    execPath: process.execPath,
+    runPath,
+    isPackaged: app.isPackaged,
+});
 try {
-    let preloadConfig = "";
-    try {
-        preloadConfig = readFileSync(join(runPath, "preload_config"))
-            .toString()
-            .trim();
-        if (preloadConfig.startsWith("."))
-            preloadConfig = join(runPath, preloadConfig);
-    } catch (error) {}
-    const portable = "portable";
-    const userDataPath =
-        minimist(process.argv.slice(1)).userData ||
-        preloadConfig ||
-        (statSync(join(runPath, portable)).isDirectory()
-            ? join(runPath, portable)
-            : "");
-    console.log(`userDataPath: ${userDataPath}`);
-
-    if (userDataPath) app.setPath("userData", userDataPath);
-} catch (e) {}
+    if (resolvedUserData.userDataPath) {
+        mkdirSync(resolvedUserData.userDataPath, { recursive: true });
+        app.setPath("userData", resolvedUserData.userDataPath);
+    }
+    console.log(
+        `[USER_DATA_PATH] mode=${resolvedUserData.mode} portable=${resolvedUserData.isPortable} path=${app.getPath("userData")}`,
+    );
+} catch (e) {
+    console.error("[USER_DATA_PATH_ERROR]", e);
+}
 
 app.name = "ScreenX";
 
@@ -666,6 +681,82 @@ const 快捷键函数: Record<keyof setting["快捷键"], () => void> = {
 
 let contextMenu: Electron.Menu | null = null;
 let tray: Tray | null = null;
+let trayBalloonAction: (() => void) | null = null;
+
+const shortcutRegistry = createShortcutRegistry({
+    register: (accelerator, callback) =>
+        globalShortcut.register(accelerator, callback),
+    unregister: (accelerator) => globalShortcut.unregister(accelerator),
+    isRegistered: (accelerator) => globalShortcut.isRegistered(accelerator),
+});
+
+function updateTrayShortcutTooltip() {
+    if (!tray || tray.isDestroyed()) return;
+    const failed = shortcutRegistry.getFailedStatuses();
+    if (failed.length > 0) {
+        const failedSummary = failed
+            .map((entry) => `${entry.name}(${entry.key})`)
+            .join(", ");
+        tray.setToolTip(
+            `${app.getName()} - ${t("快捷键注册失败")}: ${failedSummary}`,
+        );
+    } else {
+        tray.setToolTip(app.getName());
+    }
+}
+
+function broadcastShortcutStatuses() {
+    const statuses = shortcutRegistry.getAllStatuses();
+    if (settingWindow && !settingWindow.isDestroyed()) {
+        mainSend(settingWindow.webContents, "shortcutStatusUpdated", [
+            statuses,
+        ]);
+    }
+    for (const entry of Object.values(mainWindowL)) {
+        if (entry?.win && !entry.win.isDestroyed()) {
+            mainSend(entry.win.webContents, "shortcutStatusUpdated", [
+                statuses,
+            ]);
+        }
+    }
+    updateTrayShortcutTooltip();
+}
+
+function notifyShortcutFailureVisible(failedKeys: string[]) {
+    const uniqueFailed = Array.from(new Set(failedKeys.filter(Boolean)));
+    if (uniqueFailed.length === 0) return;
+    const title = `${app.name} ${t("快捷键注册失败")}`;
+    const body = t("以下快捷键可能被占用或无效：$1").replace(
+        "$1",
+        uniqueFailed.join(", "),
+    );
+    if (process.platform === "win32" && tray && !tray.isDestroyed()) {
+        trayBalloonAction = () => {
+            createSettingWindow("shortcuts");
+        };
+        try {
+            tray.displayBalloon({
+                iconType: "warning",
+                title,
+                content: `${body}\n${t("点击打开快捷键设置")}`,
+            });
+            return;
+        } catch (err) {
+            console.warn("[TRAY_BALLOON_WARN]", err);
+        }
+    }
+    if (Notification.isSupported()) {
+        const notification = new Notification({
+            title,
+            body,
+            icon: join(runPath, "assets/logo/64x64.png"),
+        });
+        notification.on("click", () => {
+            createSettingWindow("shortcuts");
+        });
+        notification.show();
+    }
+}
 const trayIcons: Record<string, NativeImage> = {
     macTem: (() => {
         const icon = nativeImage.createFromPath(
@@ -963,6 +1054,9 @@ app.whenReady().then(() => {
         tray?.on("right-click", () => {
             if (contextMenu) tray?.popUpContextMenu(contextMenu);
         });
+        tray?.on("balloon-click", () => {
+            trayBalloonAction?.();
+        });
         if (contextMenu) tray?.setContextMenu(contextMenu);
     }
 
@@ -975,49 +1069,44 @@ app.whenReady().then(() => {
         }).show();
 
     console.log(`[SHORTCUT_REGISTER_PID] ${process.pid}`);
-    const failedShortcuts: string[] = [];
     const 快捷键 = store.get("快捷键");
     console.log("【快捷键配置】:", JSON.stringify(快捷键));
     for (const [k, m] of typedEntries(快捷键)) {
-        try {
-            if (m.key) {
-                const keyStr = m.key;
-                const ok = globalShortcut.register(keyStr, () => {
-                    const nowIso = new Date().toISOString();
-                    if (keyStr.toLowerCase() === "alt+c" || k === "截屏搜索") {
-                        console.log(`[REAL_ALT_C_KEYDOWN] ${nowIso}`);
-                        console.log(
-                            "[ALT_C_TO_SCREENSHOT] Calling startScreenshot from Alt+C",
-                        );
-                        try {
-                            startScreenshot(undefined, "global-shortcut");
-                        } catch (error) {
-                            console.error("[REAL_ALT_C_EXCEPTION]", error);
-                        }
-                    } else {
-                        console.log(
-                            `[GLOBAL_SHORTCUT_TRIGGER] key=${keyStr} action=${k}`,
-                        );
-                        快捷键函数[k]();
-                    }
-                });
-                console.log(
-                    `[SHORTCUT_REGISTER_RESULT] ${k}: ${keyStr} -> ok=${ok}`,
-                );
-                if (!ok) {
-                    failedShortcuts.push(keyStr);
-                }
-                if (keyStr.toLowerCase() === "alt+c") {
+        const keyStr = m.key || "";
+        const entry = shortcutRegistry.registerInitial(
+            "快捷键",
+            k,
+            keyStr,
+            () => {
+                const nowIso = new Date().toISOString();
+                if (keyStr.toLowerCase() === "alt+c" || k === "截屏搜索") {
+                    console.log(`[REAL_ALT_C_KEYDOWN] ${nowIso}`);
                     console.log(
-                        "[SHORTCUT_IS_REGISTERED] Alt+C =",
-                        globalShortcut.isRegistered("Alt+C"),
+                        "[ALT_C_TO_SCREENSHOT] Calling startScreenshot from Alt+C",
                     );
+                    try {
+                        startScreenshot(undefined, "global-shortcut");
+                    } catch (error) {
+                        console.error("[REAL_ALT_C_EXCEPTION]", error);
+                    }
+                } else {
+                    console.log(
+                        `[GLOBAL_SHORTCUT_TRIGGER] key=${keyStr} action=${k}`,
+                    );
+                    快捷键函数[k]();
                 }
-            }
-        } catch (error) {
-            console.error(`【注册快捷键异常】 ${k}:`, error);
-            if (m.key) {
-                failedShortcuts.push(m.key);
+            },
+        );
+        if (keyStr) {
+            const ok = entry.status === "registered";
+            console.log(
+                `[SHORTCUT_REGISTER_RESULT] ${k}: ${keyStr} -> ok=${ok}`,
+            );
+            if (keyStr.toLowerCase() === "alt+c") {
+                console.log(
+                    "[SHORTCUT_IS_REGISTERED] Alt+C =",
+                    globalShortcut.isRegistered("Alt+C"),
+                );
             }
         }
     }
@@ -1025,35 +1114,34 @@ app.whenReady().then(() => {
     const 工具快捷键 = store.get("全局工具快捷键");
     console.log("【全局工具快捷键配置】:", JSON.stringify(工具快捷键));
     for (const [k, m] of typedEntries(工具快捷键)) {
-        try {
-            if (m) {
-                const ok = globalShortcut.register(m, () => {
-                    console.log(`【触发全局工具快捷键】: ${k} (${m})`);
+        const keyStr = m || "";
+        const entry = shortcutRegistry.registerInitial(
+            "全局工具快捷键",
+            k,
+            keyStr,
+            () => {
+                console.log(`【触发全局工具快捷键】: ${k} (${keyStr})`);
+                if (isMac && k === "long") {
+                    startLongScreenshot("global-shortcut");
+                } else {
                     sendCaptureEvent(undefined, k as 功能);
-                });
-                console.log(`【注册全局工具快捷键】 ${k}: ${m} -> 结果: ${ok}`);
-                if (!ok) {
-                    failedShortcuts.push(m);
                 }
-            }
-        } catch (error) {
-            console.error(`【注册全局工具快捷键异常】 ${k}:`, error);
-            if (m) {
-                failedShortcuts.push(m);
-            }
+            },
+        );
+        if (keyStr) {
+            const ok = entry.status === "registered";
+            console.log(
+                `【注册全局工具快捷键】 ${k}: ${keyStr} -> 结果: ${ok}`,
+            );
         }
     }
 
-    if (failedShortcuts.length > 0) {
-        const uniqueFailed = Array.from(new Set(failedShortcuts));
-        new Notification({
-            title: `${app.name} ${t("快捷键注册失败")}`,
-            body: t("以下快捷键可能被占用或无效：$1").replace(
-                "$1",
-                uniqueFailed.join(", "),
-            ),
-            icon: join(runPath, "assets/logo/64x64.png"),
-        }).show();
+    updateTrayShortcutTooltip();
+    const failedStartupEntries = shortcutRegistry.getFailedStatuses();
+    if (failedStartupEntries.length > 0) {
+        notifyShortcutFailureVisible(
+            failedStartupEntries.map((entry) => entry.key),
+        );
     }
 
     // tmp目录
@@ -1222,6 +1310,7 @@ function setMenu() {
 }
 
 app.on("will-quit", () => {
+    clipEscapeController.deactivate();
     globalShortcut.unregisterAll();
     rmR(tmpDir);
 });
@@ -1307,6 +1396,17 @@ const clipWindowState = createClipWindowState({
         console.log(
             `[CLIP_WINDOW_LOAD] did-finish-load SUCCESS url=${_clipWindow.webContents.getURL()} isLoading=${_clipWindow.webContents.isLoading()} webContentsId=${_clipWindow.webContents.id} windowId=${_clipWindow.id}`,
         );
+    },
+});
+const clipEscapeController = createClipEscapeController({
+    registerGlobalEscape: (handler) =>
+        globalShortcut.register("Escape", handler),
+    unregisterGlobalEscape: () => {
+        globalShortcut.unregister("Escape");
+    },
+    onEscapeClose: () => {
+        console.log("[CLIP_GLOBAL_ESCAPE] Closing unfocused capture overlay");
+        exitFullScreen();
     },
 });
 const getClipWin = () => clipWindowState.getReadyWindow();
@@ -1427,24 +1527,29 @@ mainOn("clip_hide", async () => {
     hideClip();
 });
 mainOn("clip_save", async ([type]) => {
-    const savedPath = store.get("保存.保存路径.图片") || "";
-    const x = await dialog.showSaveDialog({
-        title: t("选择要保存的位置"),
-        defaultPath: savedPath
-            ? join(savedPath, `${getFileName()}.${type}`)
-            : undefined,
-        filters: [{ name: t("图像"), extensions: [type] }],
-    });
+    const initialDir = resolveDialogInitialDir(
+        store.get("保存.保存路径.图片"),
+        getPicturesDirSafe(),
+    );
+    try {
+        const x = await dialog.showSaveDialog({
+            title: t("选择要保存的位置"),
+            defaultPath: initialDir
+                ? join(initialDir, `${getFileName()}.${type}`)
+                : `${getFileName()}.${type}`,
+            filters: [{ name: t("图像"), extensions: [type] }],
+        });
 
-    if (!x.filePath) {
-        new Notification({
-            title: `${app.name} ${t("保存文件失败")}`,
-            body: t("用户已取消保存"),
-            icon: join(runPath, "assets/logo/64x64.png"),
-        }).show();
+        if (!x.filePath) {
+            await fullScreen();
+            return "";
+        }
+        return x.filePath;
+    } catch (error) {
+        console.error("[CLIP_SAVE_DIALOG_ERROR]", error);
         await fullScreen();
+        return "";
     }
-    return x.filePath || "";
 });
 mainOn("clip_ding", ([img, type, rect]) => {
     createDingWindow(rect.x, rect.y, rect.w, rect.h, img, type);
@@ -2028,8 +2133,11 @@ async function fullScreen(requestId?: string, targetDisplayId?: number) {
         });
         win.setAlwaysOnTop(true, "screen-saver");
         win.show();
+        win.moveTop();
         win.focus();
+        win.webContents.focus();
     }
+    clipEscapeController.activate(win);
     console.log(
         `[CLIP_WINDOW_BOUNDS] requestId=${requestId || "unknown"} bounds=[${nearestScreen.bounds.x},${nearestScreen.bounds.y},${nearestScreen.bounds.width},${nearestScreen.bounds.height}] scaleFactor=${nearestScreen.scaleFactor}`,
     );
@@ -2106,6 +2214,7 @@ async function sendCaptureEvent(
 function exitFullScreen() {
     const timestamp = new Date().toISOString();
     console.log(`[${timestamp}][MAIN] SCREENSHOT_OVERLAY_CLOSE`);
+    clipEscapeController.deactivate();
     const win = clipWindowState.getWindow();
     if (isMac) {
         macLongScreenshotRunning = false;
@@ -2127,6 +2236,7 @@ function exitFullScreen() {
 
 /** 隐藏截屏窗口 */
 function hideClip() {
+    clipEscapeController.deactivate();
     const win = clipWindowState.getWindow();
     win?.setSimpleFullScreen(false);
     win?.hide();
@@ -2290,58 +2400,17 @@ mainOn("theme", ([arg1]) => {
     store.set("全局.深色模式", arg1);
 });
 
-function registerHotkeyWithRollback(
-    label: string,
-    oldKey: string,
-    nextKey: string,
-    cb: () => void,
-): boolean {
-    if (oldKey) {
-        try {
-            globalShortcut.unregister(oldKey);
-        } catch (unregError) {
-            console.warn(
-                `[HOTKEY_UNREGISTER_WARN] ${label} (${oldKey}):`,
-                unregError,
-            );
-        }
-    }
-    if (!nextKey) {
-        return true;
-    }
-    let ok = false;
-    try {
-        ok = globalShortcut.register(nextKey, cb);
-    } catch (error) {
-        console.error(`[HOTKEY_REGISTER_ERROR] ${label} (${nextKey}):`, error);
-        ok = false;
-    }
-    if (ok) {
-        return true;
-    }
-    console.warn(`[HOTKEY_REGISTER_CONFLICT] ${label}: ${nextKey}`);
-    if (oldKey && oldKey !== nextKey) {
-        try {
-            const restored = globalShortcut.register(oldKey, cb);
-            if (!restored) {
-                console.error(`[HOTKEY_ROLLBACK_FAILED] ${label}: ${oldKey}`);
-            }
-        } catch (rollbackError) {
-            console.error(
-                `[HOTKEY_ROLLBACK_ERROR] ${label} (${oldKey}):`,
-                rollbackError,
-            );
-        }
-    }
-    return false;
-}
+mainOn("getShortcutStatuses", () => {
+    return shortcutRegistry.getAllStatuses();
+});
 
 mainOn("hotkey", ([type, name, key]) => {
     if (type === "快捷键") {
         // @ts-ignore
         const oldKey = (store.get(`快捷键.${name}.key`) as string) || "";
-        const ok = registerHotkeyWithRollback(
-            `快捷键.${name}`,
+        const res = shortcutRegistry.updateHotkey(
+            "快捷键",
+            name,
             oldKey,
             key,
             () => {
@@ -2355,16 +2424,21 @@ mainOn("hotkey", ([type, name, key]) => {
                 }
             },
         );
-        if (ok && isMac) {
+        if (res.ok && isMac) {
             // @ts-ignore
             store.set(`快捷键.${name}.key`, key);
         }
-        return ok;
+        if (!res.ok) {
+            notifyShortcutFailureVisible([key]);
+        }
+        broadcastShortcutStatuses();
+        return res.ok;
     }
     // @ts-ignore
     const oldKey = (store.get(`全局工具快捷键.${name}`) as string) || "";
-    const ok = registerHotkeyWithRollback(
-        `全局工具快捷键.${name}`,
+    const res = shortcutRegistry.updateHotkey(
+        "全局工具快捷键",
+        name,
         oldKey,
         key,
         () => {
@@ -2375,11 +2449,15 @@ mainOn("hotkey", ([type, name, key]) => {
             }
         },
     );
-    if (ok && isMac) {
+    if (res.ok && isMac) {
         // @ts-ignore
         store.set(`全局工具快捷键.${name}`, key);
     }
-    return ok;
+    if (!res.ok) {
+        notifyShortcutFailureVisible([key]);
+    }
+    broadcastShortcutStatuses();
+    return res.ok;
 });
 
 // 长截屏
@@ -3129,6 +3207,14 @@ function minViews(mainWindow?: BrowserWindow) {
     }
 }
 
+function getPicturesDirSafe(): string {
+    try {
+        return app.getPath("pictures");
+    } catch {
+        return "";
+    }
+}
+
 /** 生成一个文件名 */
 function getFileName() {
     const saveNameTime = time_format(
@@ -3137,11 +3223,76 @@ function getFileName() {
     ).replace("\\", "");
     const fileName =
         store.get("保存名称.前缀") + saveNameTime + store.get("保存名称.后缀");
-    return sanitizeSaveFileName(fileName, process.platform);
+    return sanitizeSaveTargetFileName(
+        sanitizeSaveFileName(fileName, process.platform),
+        process.platform,
+    );
+}
+
+let toastWindow: BrowserWindow | null = null;
+
+function showToastWindow(payload: ToastPayload) {
+    try {
+        if (toastWindow && !toastWindow.isDestroyed()) {
+            toastWindow.close();
+        }
+        const workArea = screen.getPrimaryDisplay().workArea;
+        const width = 400;
+        const height = 122;
+        const win = new BrowserWindow({
+            x: workArea.x + workArea.width - width - 16,
+            y: workArea.y + workArea.height - height - 16,
+            width,
+            height,
+            frame: false,
+            transparent: true,
+            alwaysOnTop: true,
+            skipTaskbar: true,
+            resizable: false,
+            minimizable: false,
+            maximizable: false,
+            hasShadow: false,
+            show: false,
+            webPreferences: {
+                nodeIntegration: true,
+                contextIsolation: false,
+                sandbox: false,
+            },
+        });
+        toastWindow = win;
+        win.on("closed", () => {
+            if (toastWindow === win) {
+                toastWindow = null;
+            }
+        });
+        rendererPath(win, "toast.html");
+        win.webContents.once("did-finish-load", () => {
+            if (win.isDestroyed()) return;
+            mainSend(win.webContents, "toastShow", [payload]);
+            win.showInactive();
+        });
+    } catch (error) {
+        console.warn("[TOAST_WINDOW_ERROR]", error);
+    }
 }
 
 /** 提示保存成功 */
 function noti(filePath: string) {
+    if (process.platform === "win32") {
+        trayBalloonAction = () => {
+            if (existsSync(filePath)) {
+                shell.showItemInFolder(filePath);
+            }
+        };
+        showToastWindow({
+            title: `${app.name} ${t("保存文件成功")}`,
+            body: `${t("已保存文件到")} ${filePath}`,
+            filePath,
+            actionLabel: t("打开所在文件夹"),
+            durationMs: 6500,
+        });
+        return;
+    }
     const notification = new Notification({
         title: `${app.name} ${t("保存文件成功")}`,
         body: `${t("已保存文件到")} ${filePath}`,
@@ -3191,17 +3342,79 @@ mainOn("windowShow", (_, e) => {
 });
 
 mainOn("save_file_path", async ([type]) => {
-    const savedPath = store.get("保存.保存路径.图片") || "";
-    const defaultPath = join(savedPath, `${getFileName()}.${type}`);
-    if (store.get("保存.快速保存") && savedPath) {
-        return defaultPath;
+    const effectiveDir = resolveDefaultSaveDir(
+        store.get("保存.保存路径.图片"),
+        getPicturesDirSafe(),
+    );
+    if (store.get("保存.快速保存") && effectiveDir) {
+        return buildQuickSaveFilePath(effectiveDir, getFileName(), type);
     }
-    const x = await dialog.showSaveDialog({
-        title: t("选择要保存的位置"),
-        defaultPath: savedPath ? defaultPath : undefined,
-        filters: [{ name: t("图像"), extensions: [type] }],
+    const dialogDir = resolveDialogInitialDir(
+        store.get("保存.保存路径.图片"),
+        getPicturesDirSafe(),
+    );
+    try {
+        const x = await dialog.showSaveDialog({
+            title: t("选择要保存的位置"),
+            defaultPath: dialogDir
+                ? join(dialogDir, `${getFileName()}.${type}`)
+                : `${getFileName()}.${type}`,
+            filters: [{ name: t("图像"), extensions: [type] }],
+        });
+        return x.filePath || "";
+    } catch (error) {
+        console.error("[SAVE_FILE_PATH_DIALOG_ERROR]", error);
+        return "";
+    }
+});
+
+mainOn("save_screenshot_file", ([filePath, data]) => {
+    const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const res = writeScreenshotBuffer(filePath, buf);
+    if (res.ok) {
+        console.log(
+            `[SCREENSHOT_SAVE] File written to ${res.filePath} (${buf.byteLength} bytes)`,
+        );
+        store.set("保存.保存路径.图片", dirname(res.filePath));
+        noti(res.filePath);
+    } else {
+        console.error(
+            `[SCREENSHOT_SAVE_ERROR] path=${res.filePath} reason=${res.error}`,
+        );
+    }
+    return res;
+});
+
+mainOn("save_error_dialog", async ([filePath, reason]) => {
+    const res = await dialog.showMessageBox({
+        type: "error",
+        title: `${app.name} ${t("保存文件失败")}`,
+        message: t("保存文件失败"),
+        detail: `${t("目标路径：")}${filePath || t("未指定")}\n${t("原因：")}${reason}`,
+        buttons: [t("重新选择位置"), t("返回选区")],
+        defaultId: 0,
+        cancelId: 1,
     });
-    return x.filePath || "";
+    return res.response === 0 ? "retry" : "back";
+});
+
+mainOn("openSavedFolder", ([targetPath]) => {
+    const trimmed = (targetPath ?? "").trim();
+    if (!trimmed || !existsSync(trimmed)) return false;
+    try {
+        if (statSync(trimmed).isDirectory()) {
+            shell.openPath(trimmed);
+        } else {
+            shell.showItemInFolder(trimmed);
+        }
+        return true;
+    } catch {
+        return false;
+    }
+});
+
+mainOn("getDefaultPicturesDir", () => {
+    return getPicturesDirSafe();
 });
 
 mainOn("ok_save", ([arg]) => {
@@ -3227,6 +3440,9 @@ mainOn("runPath", () => {
 });
 mainOn("userDataPath", () => {
     return app.getPath("userData");
+});
+mainOn("isPortableMode", () => {
+    return resolvedUserData.isPortable;
 });
 
 mainOn("systemLan", () => {
@@ -3447,20 +3663,15 @@ const defaultSetting: setting = {
         },
     },
     图像编辑: {
-        默认属性: {
-            填充颜色: "#fff",
-            边框颜色: "#333",
-            边框宽度: 1,
-            画笔颜色: "#333",
-            画笔粗细: 2,
-        },
+        默认属性: { ...DEFAULT_ANNOTATION_ATTRS },
         复制偏移: {
             x: 10,
             y: 10,
         },
         形状属性: {
-            arrow: { sw: 3 },
-            mask: { fc: "#0005" },
+            arrow: { ...DEFAULT_SHAPE_PROPS.arrow },
+            mask: { ...DEFAULT_SHAPE_PROPS.mask },
+            number: { ...DEFAULT_SHAPE_PROPS.number },
         },
         记忆: {
             select: "rect",

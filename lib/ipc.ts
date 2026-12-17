@@ -14,6 +14,9 @@ import type {
     DingStart,
     GithubUrlType,
     MainWinType,
+    SaveScreenshotResult,
+    ShortcutStatusEntry,
+    ToastPayload,
     setting,
     translateWinType,
     功能,
@@ -83,6 +86,14 @@ type Message = {
         po: { x: number; y: number };
     };
     save_file_path: (type: string) => string;
+    save_screenshot_file: (
+        filePath: string,
+        data: Uint8Array,
+    ) => SaveScreenshotResult;
+    save_error_dialog: (filePath: string, reason: string) => "retry" | "back";
+    openSavedFolder: (targetPath: string) => boolean;
+    getDefaultPicturesDir: () => string;
+    toastShow: (payload: ToastPayload) => void;
     ok_save: (m: string) => void;
     clip_stop_long: () => void;
     mac_long_state: (running: boolean) => void;
@@ -136,6 +147,10 @@ type Message = {
               key: string,
           ) => boolean)
         | ((type: "快捷键2", name: 功能, key: string) => boolean);
+    getShortcutStatuses: () => Record<string, ShortcutStatusEntry>;
+    shortcutStatusUpdated: (
+        statuses: Record<string, ShortcutStatusEntry>,
+    ) => void;
     reloadMainFromSetting: () => void;
     openSetting: (tab?: string) => void;
     settingSelectTab: (tab: string) => void;
@@ -176,6 +191,7 @@ type Message = {
     browserUrl: (id: number, url: string) => void;
     browserLoad: (id: number, load: boolean) => void;
     userDataPath: () => string;
+    isPortableMode: () => boolean;
     githubUrl: (path: string, _type?: GithubUrlType | "auto") => string;
     getScreens: () => Display[];
     getLogs: () => {

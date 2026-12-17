@@ -417,3 +417,31 @@ type EditToolsType =
     | "translate";
 
 type GithubUrlType = Omit<keyof setting["网络"]["github镜像"], "启用">;
+
+export type ShortcutGroup = "快捷键" | "全局工具快捷键";
+
+export type ShortcutStatusKind = "registered" | "failed" | "unset";
+
+export interface ShortcutStatusEntry {
+    id: string;
+    group: ShortcutGroup;
+    name: string;
+    key: string;
+    status: ShortcutStatusKind;
+    reason?: string;
+}
+
+export interface SaveScreenshotResult {
+    ok: boolean;
+    filePath: string;
+    error?: string;
+}
+
+export interface ToastPayload {
+    title: string;
+    body: string;
+    filePath?: string;
+    openSettingTab?: string;
+    actionLabel?: string;
+    durationMs?: number;
+}

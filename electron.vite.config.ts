@@ -41,6 +41,7 @@ export default defineConfig(({ mode }) => ({
                         __dirname,
                         "src/renderer/translate.html",
                     ),
+                    toast: path.resolve(__dirname, "src/renderer/toast.html"),
                 },
             },
             assetsInlineLimit: 0,

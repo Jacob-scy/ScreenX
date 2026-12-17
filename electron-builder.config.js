@@ -3,6 +3,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync, execSync } = require("node:child_process");
 const yauzl = require("yauzl");
+const {
+    PORTABLE_MARKER_FILE,
+    injectPortableMarkerIntoZip,
+    isWindowsPortableZip,
+} = require("./scripts/portable-zip-marker");
 
 function ensureDir(dir) {
     if (!fs.existsSync(dir)) {
@@ -316,6 +321,18 @@ const build = {
             } catch (error) {
                 console.log(error);
             }
+    },
+    afterAllArtifactBuild: async (buildResult) => {
+        const winPortableZips = (buildResult.artifactPaths || []).filter(
+            isWindowsPortableZip,
+        );
+        for (const zipPath of winPortableZips) {
+            injectPortableMarkerIntoZip(zipPath);
+            console.log(
+                `[afterAllArtifactBuild] Added ${PORTABLE_MARKER_FILE} to ${zipPath}`,
+            );
+        }
+        return [];
     },
 };
 

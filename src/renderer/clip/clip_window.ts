@@ -69,6 +69,7 @@ import {
     txt,
     view,
 } from "dkh-ui";
+import { mergeShapeStyleUpdate } from "../../../lib/annotation-defaults";
 import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
 import { computeMacOverlayZoom } from "../../../lib/mac-capture-utils";
 import { typedEntries, typedKeys } from "../../../lib/utils";
@@ -1229,6 +1230,7 @@ function runSave() {
         i.el.className = "";
     }
     let i = type2N.indexOf(store.get("保存.默认格式"));
+    if (i < 0) i = 0;
     els[i].el.className = "suffix_h";
     toHotkeyScope("c_bar");
     hotkeys("enter", "c_bar", () => {
@@ -1251,20 +1253,35 @@ function runSave() {
     });
 }
 async function save(message: string) {
-    if (!message) return;
-    const handleSaveError = (reason: string) => {
-        console.error("[SCREENSHOT_SAVE_ERROR]", reason);
+    if (!message) {
         renderSend("clip_show", []);
-        renderSend("noti", [{ title: t("保存文件失败"), body: reason }]);
-    };
+        return;
+    }
     const iType = message.split(".")?.pop()?.toLowerCase() as
         | setting["保存"]["默认格式"]
         | undefined;
     const _type = iType && saveTypeList.includes(iType) ? iType : type;
 
+    const handleSaveError = async (targetPath: string, reason: string) => {
+        console.error("[SCREENSHOT_SAVE_ERROR]", targetPath, reason);
+        const action = renderSendSync("save_error_dialog", [
+            targetPath,
+            reason,
+        ]);
+        if (action === "retry") {
+            const nextPath = renderSendSync("clip_save", [_type]);
+            if (nextPath) {
+                await save(nextPath);
+            } else {
+                renderSend("clip_show", []);
+            }
+            return;
+        }
+        renderSend("clip_show", []);
+    };
+
     if (_type !== "svg") store.set("保存.默认格式", _type);
 
-    const fs = require("node:fs");
     let dataBuffer: Buffer;
     try {
         if (_type === "svg") dataBuffer = Buffer.from(getClipPhotoSVG());
@@ -1296,7 +1313,7 @@ async function save(message: string) {
                 f = await getBlob(nc, "image/webp");
             }
             if (!f) {
-                handleSaveError(t("图片编码失败，请重试"));
+                await handleSaveError(message, t("图片编码失败，请重试"));
                 return;
             }
             dataBuffer = Buffer.from(await f.arrayBuffer());
@@ -1305,29 +1322,29 @@ async function save(message: string) {
             }
         }
     } catch (err) {
-        handleSaveError(
+        await handleSaveError(
+            message,
             err instanceof Error ? err.message : t("图片编码失败，请重试"),
         );
         return;
     }
 
-    fs.writeFile(message, dataBuffer, (err: Error | null) => {
-        if (!err) {
-            console.log(
-                `[SCREENSHOT_SAVE] File written to ${message} (${dataBuffer.length} bytes)`,
-            );
-            console.log("[SCREENSHOT_COMPLETE] Successfully saved to disk");
-            renderSend("ok_save", [message]);
-            toolsX.close.f();
-        } else if (process.platform === "darwin") {
-            renderSend("clip_show", []);
-            renderSend("noti", [
-                { title: t("保存文件失败"), body: err.message },
-            ]);
-        } else {
-            handleSaveError(err.message);
-        }
-    });
+    const writeRes = renderSendSync("save_screenshot_file", [
+        message,
+        dataBuffer,
+    ]);
+    if (writeRes?.ok) {
+        console.log(
+            `[SCREENSHOT_SAVE] File written to ${writeRes.filePath} (${dataBuffer.length} bytes)`,
+        );
+        console.log("[SCREENSHOT_COMPLETE] Successfully saved to disk");
+        toolsX.close.f();
+    } else {
+        await handleSaveError(
+            writeRes?.filePath || message,
+            writeRes?.error || t("保存文件失败"),
+        );
+    }
 }
 
 function getClipPhotoSVG() {
@@ -3228,17 +3245,19 @@ function setFObjectV(
             if (stroke) i.set("stroke", stroke);
             if (sw) i.set("strokeWidth", sw);
             if (i.形状) {
-                store.set(`图像编辑.形状属性.${i.形状}.fc`, fill || fillColor);
-                store.set(
-                    `图像编辑.形状属性.${i.形状}.sc`,
-                    stroke || strokeColor,
+                const next = mergeShapeStyleUpdate(
+                    shapePro[i.形状],
+                    { fill, stroke, sw },
+                    {
+                        fc: i.fill?.toString() || fillColor,
+                        sc: i.stroke?.toString() || strokeColor,
+                        sw: i.strokeWidth ?? strokeWidth,
+                    },
                 );
-                store.set(`图像编辑.形状属性.${i.形状}.sw`, sw || strokeWidth);
-                shapePro[i.形状] = {
-                    fc: fill || fillColor,
-                    sc: stroke || strokeColor,
-                    sw: sw || strokeWidth,
-                };
+                store.set(`图像编辑.形状属性.${i.形状}.fc`, next.fc);
+                store.set(`图像编辑.形状属性.${i.形状}.sc`, next.sc);
+                store.set(`图像编辑.形状属性.${i.形状}.sw`, next.sw);
+                shapePro[i.形状] = next;
             }
         }
         fabricCanvas.renderAll();
@@ -3270,6 +3289,7 @@ function setFObjectV(
         if (fill) pro.fc = fill;
         if (stroke) pro.sc = stroke;
         if (sw) pro.sw = sw;
+        shapePro[editType.shape] = pro;
         store.set(`图像编辑.形状属性.${editType.shape}`, pro);
     }
 }
@@ -3496,7 +3516,14 @@ const toolsX: Record<功能, { el: ElType<HTMLElement>; f: () => void }> = {
 
 for (const [_, { el, f }] of Object.entries(toolsX)) {
     el.on("pointerup", (e) => {
-        if (e.target === el.el)
+        const target = e.target as HTMLElement | null;
+        if (
+            target === el.el ||
+            (target !== null &&
+                el.el.contains(target) &&
+                !target.classList.contains("side_select") &&
+                !target.closest(".side_select_menu"))
+        )
             if (e.button === 0) {
                 f();
             } else if (e.button === 1) {
@@ -3768,6 +3795,25 @@ whEl.addInto();
 longTip.el.addInto();
 longPreview.addInto();
 
+const alwaysCloseBtn = iconEl("close")
+    .attr({
+        id: "clip_always_close",
+        title: `${t("关闭")} (Esc)`,
+        role: "button",
+    })
+    .class(Class.glassBar)
+    .on("pointerdown", (e) => {
+        e.stopPropagation();
+    })
+    .on("pointerup", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        void closeWin();
+    })
+    .addInto();
+void alwaysCloseBtn;
+
 const centerBarEl = view()
     .attr({ id: "center_bar" })
     .class(Class.glassBar)
@@ -3785,7 +3831,12 @@ const suffixList = saveTypeList.map((i) =>
             type = i;
             showSaveBar(false);
             renderSend("clip_hide", []);
-            save(renderSendSync("clip_save", [i]));
+            const filePath = renderSendSync("clip_save", [i]);
+            if (filePath) {
+                void save(filePath);
+            } else {
+                renderSend("clip_show", []);
+            }
         }),
 );
 view().attr({ id: "suffix" }).add(suffixList).addInto(saveType);
@@ -4495,6 +4546,59 @@ if (process.platform === "darwin") {
                 positionMacClipToolbar();
                 hisPush();
             }
+        },
+        true,
+    );
+} else {
+    window.addEventListener(
+        "keydown",
+        (e) => {
+            if (e.key !== "Escape") return;
+            const target = e.target as HTMLElement | null;
+            const isInput =
+                target?.isContentEditable ||
+                target?.tagName === "INPUT" ||
+                target?.tagName === "TEXTAREA" ||
+                target?.tagName === "SELECT";
+            const activeObj = fabricCanvas?.getActiveObject();
+            const isEditingText = Boolean(
+                activeObj &&
+                    "isEditing" in activeObj &&
+                    (activeObj as IText).isEditing,
+            );
+            if (isEditingText) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                (activeObj as IText).exitEditing();
+                fabricCanvas.discardActiveObject();
+                fabricCanvas.requestRenderAll();
+                return;
+            }
+            if (isInput) {
+                target?.blur();
+                return;
+            }
+            if (longRunning) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                void stopLong();
+                return;
+            }
+            if (hotkeys.getScope() === "c_bar") {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                showSaveBar(false);
+                return;
+            }
+            if (hotkeys.getScope() === "drawing") {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                setEditType("select", "draw");
+                return;
+            }
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            void closeWin();
         },
         true,
     );
