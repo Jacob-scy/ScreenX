@@ -136,4 +136,19 @@ describe("save-manager - 截图保存路径解析与成功/失败路径校验", 
         expect(emptyDataRes.ok).toBe(false);
         expect(emptyDataRes.error).toContain("截图内容为空");
     });
+
+    it("脏配置容错：非字符串配置值不抛异常，且配置目录与 Pictures 均不可用时回退到 extraFallbackDir", () => {
+        const extraDir = makeTempDir();
+        expect(normalizeSaveFormat(null)).toBe("png");
+        expect(normalizeSaveFormat(123)).toBe("png");
+        expect(resolveDefaultSaveDir(null, extraDir)).toBe(extraDir);
+        expect(
+            resolveDialogInitialDir(
+                join(extraDir, "missing-1"),
+                join(extraDir, "missing-2"),
+                undefined,
+                extraDir,
+            ),
+        ).toBe(extraDir);
+    });
 });

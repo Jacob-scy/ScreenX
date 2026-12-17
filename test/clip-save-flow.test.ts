@@ -3,11 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+    type ClipSaveLogEvent,
     createClipSaveController,
+    createToolbarButtonActionGuard,
     inferFormatFromPath,
     normalizeClipSaveFormat,
 } from "../lib/clip-save-flow";
-import { createIpcInvokeHandler, mainOn } from "../lib/ipc";
+import {
+    createIpcInvokeHandler,
+    mainOn,
+    setIpcDiagnosticHook,
+} from "../lib/ipc";
 import {
     buildQuickSaveFilePath,
     resolveDefaultSaveDir,
@@ -396,5 +402,224 @@ describe("clip-save-flow - 保存按钮全链路状态机与契约回归", () =>
         // 设置页暴露默认保存目录并使用异步目录选择对话框
         expect(settingSrc).toContain('"保存.保存路径.图片"');
         expect(settingSrc).toContain('renderInvoke("selectPath"');
+
+        // Round 3 关键修复接线校验：
+        // 1) shouldKeepClip 在 Windows 不再受模块顶层早于 setDefaultData 的 stale keepClip 影响
+        expect(mainSrc).not.toContain(
+            'const keepClip = store.get("保留截屏窗口")',
+        );
+        expect(mainSrc).toContain('return store.get("保留截屏窗口") ?? true;');
+        // 2) createClipWindow 禁用后台节流，避免隐藏后 canvas.toBlob 编码被节流
+        expect(mainSrc).toContain("backgroundThrottling: false");
+        // 3) Windows 对话框统一经 withWin32DialogOwner 提供有效前台父句柄，且 clip_window 在 win32 下延后隐藏
+        expect(mainSrc).toContain("withWin32DialogOwner");
+        expect(clipSrc).toContain(
+            'hideClipBeforeDialog: process.platform !== "win32"',
+        );
+        // 4) Toast 浮窗接入 createToastDeliveryController 修复 did-finish-load 与 toastReady 竞态
+        expect(mainSrc).toContain("createToastDeliveryController");
+        // 5) 保存链路文件日志与托盘打开日志目录入口已接线
+        expect(mainSrc).toContain("createSaveFileLogger");
+        expect(mainSrc).toContain('label: t("打开日志目录")');
+    });
+
+    it("Windows 模式 (hideClipBeforeDialog=false)：先经主进程 clip_save 原子接管前台再隐藏浮层，并贯通同一次 traceId 日志", async () => {
+        const dir = makeTempDir();
+        const chosenPath = join(dir, "win32-direct.png");
+        const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+        const steps: string[] = [];
+        const logs: ClipSaveLogEvent[] = [];
+
+        const ctrl = createClipSaveController({
+            isQuickSaveEnabled: () => false,
+            getDefaultFormat: () => "png",
+            setDefaultFormat: () => {},
+            shouldCopyOnSave: () => false,
+            hideClipBeforeDialog: false,
+            hideSaveBar: () => {
+                steps.push("hideSaveBar");
+            },
+            hideClip: async () => {
+                steps.push("hideClip");
+            },
+            showClip: async () => {
+                steps.push("showClip");
+            },
+            closeClip: async () => {
+                steps.push("closeClip");
+            },
+            requestQuickSavePath: async () => "",
+            requestSaveDialogPath: async (fmt) => {
+                steps.push(`dialog_with_owner:${fmt}`);
+                return chosenPath;
+            },
+            encodeImage: async (fmt) => {
+                steps.push(`encode:${fmt}`);
+                return bytes;
+            },
+            writeScreenshotFile: async (filePath, data) => {
+                steps.push(`write:${filePath}`);
+                return writeScreenshotBuffer(filePath, data);
+            },
+            showSaveErrorDialog: async () => "back",
+            onLog: (event) => {
+                logs.push(event);
+            },
+        });
+
+        const res = await ctrl.runSave();
+        expect(res).toEqual({ status: "saved", filePath: chosenPath });
+        // Windows 路径下不再先单独发 clip_hide 交出前台焦点
+        expect(steps).toEqual([
+            "hideSaveBar",
+            "dialog_with_owner:png",
+            "encode:png",
+            `write:${chosenPath}`,
+            "closeClip",
+        ]);
+        const traceIds = new Set(logs.map((l) => l.traceId));
+        expect(traceIds.size).toBe(1);
+        expect(logs.map((l) => l.step)).toContain("clip_save_ipc_send");
+        expect(logs.map((l) => l.step)).toContain("write_file_ipc_result");
+        expect(logs.map((l) => l.step)).toContain("save_success_close_clip");
+    });
+
+    it("日志回调抛异常时绝不中断保存流程", async () => {
+        const dir = makeTempDir();
+        const chosenPath = join(dir, "log-fault-tolerant.png");
+        const bytes = new Uint8Array([1, 2, 3, 4]);
+
+        const ctrl = createClipSaveController({
+            isQuickSaveEnabled: () => false,
+            getDefaultFormat: () => "png",
+            setDefaultFormat: () => {},
+            shouldCopyOnSave: () => false,
+            hideSaveBar: () => {},
+            hideClip: async () => {},
+            showClip: async () => {},
+            closeClip: async () => {},
+            requestQuickSavePath: async () => "",
+            requestSaveDialogPath: async () => chosenPath,
+            encodeImage: async () => bytes,
+            writeScreenshotFile: async (p, d) => writeScreenshotBuffer(p, d),
+            showSaveErrorDialog: async () => "back",
+            onLog: () => {
+                throw new Error("disk full while logging");
+            },
+        });
+
+        const res = await ctrl.runSave();
+        expect(res).toEqual({ status: "saved", filePath: chosenPath });
+        expect(readFileSync(chosenPath)).toEqual(Buffer.from(bytes));
+    });
+
+    it("工具栏按钮按压守卫：保存按钮正确拦截冒泡并触发 runSave，跨区漂移 pointerup 绝不误触关闭", () => {
+        const saveBtn = { id: "tool_save" };
+        const closeBtn = { id: "tool_close" };
+        const sideSelect = { id: "side_select" };
+        let saveTriggered = 0;
+        let closeTriggered = 0;
+
+        const saveGuard = createToolbarButtonActionGuard({
+            isValidTarget: (t) => t === saveBtn,
+            onPrimaryAction: () => {
+                saveTriggered += 1;
+            },
+        });
+        const closeGuard = createToolbarButtonActionGuard({
+            isValidTarget: (t) => t === closeBtn,
+            onPrimaryAction: () => {
+                closeTriggered += 1;
+            },
+        });
+
+        // 正常点击保存按钮：pointerdown + pointerup 均阻止冒泡并触发一次
+        let downStopped = false;
+        let upStopped = false;
+        let upPrevented = false;
+        expect(
+            saveGuard.handlePointerDown({
+                button: 0,
+                target: saveBtn,
+                stopPropagation: () => {
+                    downStopped = true;
+                },
+                preventDefault: () => {},
+            }),
+        ).toBe(true);
+        const saveRes = saveGuard.handlePointerUp({
+            button: 0,
+            target: saveBtn,
+            stopPropagation: () => {
+                upStopped = true;
+            },
+            preventDefault: () => {
+                upPrevented = true;
+            },
+        });
+        expect(saveRes).toEqual({ matched: true, triggered: "primary" });
+        expect(saveTriggered).toBe(1);
+        expect(downStopped).toBe(true);
+        expect(upStopped).toBe(true);
+        expect(upPrevented).toBe(true);
+
+        // 先正常按过一次关闭按钮建立状态后，若在子菜单/外部按下却在关闭按钮上抬起，不应误触关闭
+        closeGuard.handlePointerDown({
+            button: 0,
+            target: closeBtn,
+            stopPropagation: () => {},
+            preventDefault: () => {},
+        });
+        closeGuard.handlePointerCancel();
+        const strayClose = closeGuard.handlePointerUp({
+            button: 0,
+            target: closeBtn,
+            stopPropagation: () => {},
+            preventDefault: () => {},
+        });
+        expect(strayClose.triggered).toBe("none");
+        expect(closeTriggered).toBe(0);
+
+        // 点击非按钮有效区域（如 side_select）不触发
+        expect(
+            saveGuard.handlePointerDown({
+                button: 0,
+                target: sideSelect,
+                stopPropagation: () => {},
+                preventDefault: () => {},
+            }),
+        ).toBe(false);
+    });
+
+    it("IPC 诊断钩子记录保存通道的收发、异常与不可信来源拦截", async () => {
+        const events: Array<{ level: string; step: string; key?: unknown }> =
+            [];
+        setIpcDiagnosticHook((info) => {
+            events.push({
+                level: info.level,
+                step: info.step,
+                key: info.meta?.key,
+            });
+        });
+        try {
+            const invokeHandler = createIpcInvokeHandler();
+            const trusted = makeInvokeEvent(
+                "file:///C:/ScreenX/resources/app/out/renderer/capture.html",
+            );
+            const untrusted = makeInvokeEvent("https://untrusted.example/");
+
+            await invokeHandler(untrusted, "clip_save", ["png"]);
+            await invokeHandler(trusted, "clip_hide", []);
+
+            expect(
+                events.some(
+                    (e) =>
+                        e.step === "ipc_invoke_rejected_untrusted" &&
+                        e.key === "clip_save",
+                ),
+            ).toBe(true);
+        } finally {
+            setIpcDiagnosticHook(null);
+        }
     });
 });

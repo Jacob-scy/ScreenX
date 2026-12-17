@@ -55,6 +55,8 @@ import {
     mainOn,
     mainOnReflect,
     mainSend,
+    saveLogArgsSchema,
+    setIpcDiagnosticHook,
     storeIpcArgsSchema,
 } from "../../lib/ipc";
 import {
@@ -102,6 +104,11 @@ import {
     sanitizeSaveFileName,
 } from "./platform-defaults";
 import {
+    type SaveFileLogger,
+    createSaveFileLogger,
+    formatErrorForLog,
+} from "./save-logger";
+import {
     buildQuickSaveFilePath,
     buildSaveDialogFilters,
     normalizeSaveFormat,
@@ -112,12 +119,17 @@ import {
 } from "./save-manager";
 import { createShortcutRegistry } from "./shortcut-registry";
 import {
+    type ToastDeliveryController,
+    createToastDeliveryController,
+} from "./toast-delivery";
+import {
     LATEST_META_URLS,
     RELEASE_PAGE_URL,
     evaluateLatestUpdate,
     versionCompare,
 } from "./update-check";
 import { resolveUserDataPath } from "./user-data-path";
+import { withWin32DialogOwner } from "./win32-dialog-owner";
 
 app.setName("ScreenX");
 if (process.platform === "win32") {
@@ -147,6 +159,47 @@ try {
 }
 
 app.name = "ScreenX";
+
+const saveLogger: SaveFileLogger = createSaveFileLogger({
+    userDataDir: app.getPath("userData"),
+});
+
+setIpcDiagnosticHook((info) => {
+    saveLogger.log({
+        level: info.level,
+        source: "ipc",
+        step: info.step,
+        meta: info.meta,
+        error: info.error ? formatErrorForLog(info.error) : undefined,
+    });
+});
+
+mainOn(
+    "saveLog",
+    ([entry]) => {
+        saveLogger.log(entry);
+    },
+    saveLogArgsSchema,
+);
+
+function openLogsDirectory(): boolean {
+    try {
+        const dir = saveLogger.getLogsDir();
+        if (!existsSync(dir)) {
+            mkdirSync(dir, { recursive: true });
+        }
+        void shell.openPath(dir);
+        saveLogger.info("open_logs_dir", { dir });
+        return true;
+    } catch (error) {
+        saveLogger.error("open_logs_dir_error", error);
+        return false;
+    }
+}
+
+mainOn("openLogsDir", () => {
+    return openLogsDirectory();
+});
 
 const store = new Store({
     configPath: join(app.getPath("userData"), "config.json"),
@@ -227,12 +280,54 @@ const screenShotArgs = [
     store.get("使用XDGDesktopPortal"),
 ] as const;
 
-const keepClip = store.get("保留截屏窗口");
 function shouldKeepClip(): boolean {
-    if (process.platform === "darwin") {
-        return store.get("保留截屏窗口") ?? true;
-    }
-    return Boolean(keepClip);
+    return store.get("保留截屏窗口") ?? true;
+}
+
+function runWithSaveDialogOwner<T>(
+    runDialog: (owner: BrowserWindow | undefined) => Promise<T>,
+    onOwnerReady?: () => Promise<void> | void,
+): Promise<T> {
+    return withWin32DialogOwner(
+        {
+            platform: process.platform,
+            getWorkArea: () => {
+                const display =
+                    screen.getDisplayNearestPoint(
+                        screen.getCursorScreenPoint(),
+                    ) || screen.getPrimaryDisplay();
+                return display.workArea;
+            },
+            createOwnerWindow: (bounds) =>
+                new BrowserWindow({
+                    x: bounds.x,
+                    y: bounds.y,
+                    width: bounds.width,
+                    height: bounds.height,
+                    frame: false,
+                    opacity: 0,
+                    resizable: false,
+                    minimizable: false,
+                    maximizable: false,
+                    skipTaskbar: true,
+                    alwaysOnTop: true,
+                    focusable: true,
+                    show: false,
+                    hasShadow: false,
+                }),
+            onLog: (level, step, meta, error) => {
+                saveLogger.log({
+                    level,
+                    source: "main",
+                    step,
+                    meta,
+                    error: error ? formatErrorForLog(error) : undefined,
+                });
+            },
+        },
+        runDialog,
+        { onOwnerReady },
+    );
 }
 
 function mainUrl(fileName: string) {
@@ -803,10 +898,12 @@ function handleError(e: string) {
 }
 
 process.on("uncaughtException", (e) => {
+    saveLogger.error("main_uncaught_exception", e);
     handleError(`${e.stack ?? e.name}`);
 });
 
 process.on("unhandledRejection", (e) => {
+    saveLogger.error("main_unhandled_rejection", e);
     handleError(String(e));
 });
 
@@ -817,6 +914,24 @@ app.whenReady().then(() => {
     crashReporter.start({ uploadToServer: false });
 
     store.setDefaultData(defaultSetting);
+
+    saveLogger.info("app_ready", {
+        platform: process.platform,
+        arch: process.arch,
+        appVersion: app.getVersion(),
+        electronVersion: process.versions.electron,
+        userDataMode: resolvedUserData.mode,
+        isPortable: resolvedUserData.isPortable,
+        userDataDir: app.getPath("userData"),
+        logFilePath: saveLogger.getLogFilePath(),
+        keepClipConfig: store.get("保留截屏窗口"),
+        shouldKeepClip: shouldKeepClip(),
+        quickSave: Boolean(store.get("保存.快速保存")),
+        defaultFormat: store.get("保存.默认格式"),
+        configuredSaveDir: store.get("保存.保存路径.图片"),
+        picturesDir: getPicturesDirSafe(),
+        copyOnSave: Boolean(store.get("保存.保存并复制")),
+    });
 
     if (store.get("首次运行") === undefined) {
         store.set("首次运行", false);
@@ -1001,6 +1116,12 @@ app.whenReady().then(() => {
                 label: t("教程帮助"),
                 click: () => {
                     createHelpWindow();
+                },
+            },
+            {
+                label: t("打开日志目录"),
+                click: () => {
+                    openLogsDirectory();
                 },
             },
             {
@@ -1440,6 +1561,7 @@ function createClipWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
+            backgroundThrottling: false,
             zoomFactor: isMac ? 1.0 : store.get("全局.缩放") || 1.0,
         },
     });
@@ -1506,7 +1628,9 @@ mainOn("clip_show", async () => {
     console.log(
         "[MAIN] Received clip_show message from renderer, executing fullScreen()",
     );
+    saveLogger.info("main_clip_show_recv");
     await fullScreen();
+    saveLogger.info("main_clip_show_done");
 });
 mainOn("clip_switch_screen", async ([displayId]) => {
     if (process.platform !== "darwin") return;
@@ -1519,6 +1643,9 @@ mainOn("clip_switch_screen", async ([displayId]) => {
     win.setAlwaysOnTop(true, "screen-saver");
 });
 mainOn("clip_close", () => {
+    saveLogger.info("main_clip_close_recv", {
+        shouldKeepClip: shouldKeepClip(),
+    });
     exitFullScreen();
 });
 mainOn("clip_ocr", ([img, type]) => {
@@ -1526,21 +1653,68 @@ mainOn("clip_ocr", ([img, type]) => {
     createMainWindow({ type: "ocr", content: img, arg0: type });
 });
 mainOn("clip_hide", async () => {
+    saveLogger.info("main_clip_hide_recv");
     hideClip();
+    saveLogger.info("main_clip_hide_done");
 });
 mainOn("clip_save", async ([rawType]) => {
-    const type = normalizeSaveFormat(rawType);
-    const initialDir = resolveDialogInitialDir(
-        store.get("保存.保存路径.图片"),
-        getPicturesDirSafe(),
-    );
     try {
-        const x = await dialog.showSaveDialog({
-            title: t("选择要保存的位置"),
-            defaultPath: initialDir
-                ? join(initialDir, `${getFileName()}.${type}`)
-                : `${getFileName()}.${type}`,
-            filters: buildSaveDialogFilters(type),
+        const type = normalizeSaveFormat(rawType);
+        const configuredDir = store.get("保存.保存路径.图片");
+        const picturesDir = getPicturesDirSafe();
+        const initialDir = resolveDialogInitialDir(
+            configuredDir,
+            picturesDir,
+            undefined,
+            homedir(),
+        );
+        const defaultPath = initialDir
+            ? join(initialDir, `${getFileName()}.${type}`)
+            : `${getFileName()}.${type}`;
+        const clipWin = clipWindowState.getWindow();
+        saveLogger.info("main_clip_save_enter", {
+            rawType,
+            normalizedType: type,
+            configuredDir,
+            picturesDir,
+            initialDir,
+            defaultPath,
+            quickSave: Boolean(store.get("保存.快速保存")),
+            clipWinVisible: Boolean(
+                clipWin && !clipWin.isDestroyed() && clipWin.isVisible(),
+            ),
+            platform: process.platform,
+        });
+        const filters = buildSaveDialogFilters(type);
+        const x = await runWithSaveDialogOwner(
+            async (ownerWin) => {
+                saveLogger.info("main_clip_save_dialog_open", {
+                    defaultPath,
+                    filterCount: filters.length,
+                    primaryFilter: filters[0]?.name || "",
+                    hasOwnerWindow: Boolean(ownerWin),
+                    ownerWindowId: ownerWin?.id ?? null,
+                });
+                const dialogOptions: Electron.SaveDialogOptions = {
+                    title: t("选择要保存的位置"),
+                    defaultPath,
+                    filters,
+                };
+                return ownerWin
+                    ? await dialog.showSaveDialog(ownerWin, dialogOptions)
+                    : await dialog.showSaveDialog(dialogOptions);
+            },
+            () => {
+                if (process.platform === "win32") {
+                    saveLogger.info("main_clip_save_hide_clip_after_owner");
+                    hideClip();
+                }
+            },
+        );
+        saveLogger.info("main_clip_save_dialog_return", {
+            canceled: Boolean(x.canceled),
+            hasFilePath: Boolean(x.filePath),
+            filePath: x.filePath || "",
         });
         if (x.canceled || !x.filePath) {
             return "";
@@ -1548,6 +1722,9 @@ mainOn("clip_save", async ([rawType]) => {
         return x.filePath;
     } catch (error) {
         console.error("[CLIP_SAVE_DIALOG_ERROR]", error);
+        saveLogger.error("main_clip_save_dialog_throw", error, {
+            rawType,
+        });
         return "";
     }
 });
@@ -3247,12 +3424,15 @@ function getPicturesDirSafe(): string {
 
 /** 生成一个文件名 */
 function getFileName() {
-    const saveNameTime = time_format(
-        store.get("保存名称.时间"),
-        new Date(),
-    ).replace("\\", "");
-    const fileName =
-        store.get("保存名称.前缀") + saveNameTime + store.get("保存名称.后缀");
+    const rawTimeFmt = store.get("保存名称.时间");
+    const timeFmt =
+        typeof rawTimeFmt === "string" ? rawTimeFmt : "YYYY-MM-DD-HH-mm-ss-S";
+    const rawPrefix = store.get("保存名称.前缀");
+    const prefix = typeof rawPrefix === "string" ? rawPrefix : "Screenshot-";
+    const rawSuffix = store.get("保存名称.后缀");
+    const suffix = typeof rawSuffix === "string" ? rawSuffix : "";
+    const saveNameTime = time_format(timeFmt, new Date()).replace("\\", "");
+    const fileName = prefix + saveNameTime + suffix;
     return sanitizeSaveTargetFileName(
         sanitizeSaveFileName(fileName, process.platform),
         process.platform,
@@ -3260,15 +3440,26 @@ function getFileName() {
 }
 
 let toastWindow: BrowserWindow | null = null;
-let pendingToastDelivery: (() => void) | null = null;
+let activeToastDelivery: {
+    webContentsId: number;
+    controller: ToastDeliveryController;
+} | null = null;
 
 function fallbackSaveNotification(payload: ToastPayload) {
+    saveLogger.warn("toast_fallback_notify_start", {
+        platform: process.platform,
+        hasTray: Boolean(tray && !tray.isDestroyed()),
+        filePath: payload.filePath || "",
+    });
     try {
         if (process.platform === "win32" && tray && !tray.isDestroyed()) {
             tray.displayBalloon({
                 iconType: "info",
                 title: payload.title,
                 content: payload.body,
+            });
+            saveLogger.info("toast_fallback_tray_balloon_shown", {
+                filePath: payload.filePath || "",
             });
             return;
         }
@@ -3287,26 +3478,39 @@ function fallbackSaveNotification(payload: ToastPayload) {
                 });
             }
             notification.show();
+            saveLogger.info("toast_fallback_notification_shown", {
+                filePath: payload.filePath || "",
+            });
         }
     } catch (err) {
         console.warn("[TOAST_FALLBACK_NOTIFY_ERROR]", err);
+        saveLogger.error("toast_fallback_notify_error", err);
     }
 }
 
 mainOn("toastReady", (_, event) => {
+    saveLogger.info("toast_ready_recv", {
+        senderId: event.sender.id,
+        hasToastWindow: Boolean(toastWindow && !toastWindow.isDestroyed()),
+        matchesActiveToast:
+            activeToastDelivery?.webContentsId === event.sender.id,
+    });
     if (
-        toastWindow &&
-        !toastWindow.isDestroyed() &&
-        toastWindow.webContents.id === event.sender.id &&
-        pendingToastDelivery
+        activeToastDelivery &&
+        activeToastDelivery.webContentsId === event.sender.id
     ) {
-        pendingToastDelivery();
+        activeToastDelivery.controller.onToastReady();
     }
 });
 
 function showToastWindow(payload: ToastPayload) {
+    saveLogger.info("toast_window_create_start", {
+        filePath: payload.filePath || "",
+        durationMs: payload.durationMs ?? 6500,
+    });
     try {
-        pendingToastDelivery = null;
+        activeToastDelivery?.controller.onClosed();
+        activeToastDelivery = null;
         if (toastWindow && !toastWindow.isDestroyed()) {
             toastWindow.close();
         }
@@ -3337,25 +3541,54 @@ function showToastWindow(payload: ToastPayload) {
             },
         });
         toastWindow = win;
-        let delivered = false;
-        const deliverToast = () => {
-            if (delivered || win.isDestroyed()) return;
-            delivered = true;
-            if (pendingToastDelivery === deliverToast) {
-                pendingToastDelivery = null;
-            }
-            mainSend(win.webContents, "toastShow", [payload]);
-            win.setAlwaysOnTop(true, "screen-saver");
-            win.moveTop();
-            win.showInactive();
-            console.log(
-                `[SAVE_TOAST_SHOWN] title=${payload.title} filePath=${payload.filePath || ""}`,
-            );
-        };
-        pendingToastDelivery = deliverToast;
+        const wcId = win.webContents.id;
+        const delivery = createToastDeliveryController({
+            isWindowAlive: () => !win.isDestroyed(),
+            sendToastShow: (trigger) => {
+                mainSend(win.webContents, "toastShow", [payload]);
+                saveLogger.info("toast_show_ipc_sent", {
+                    trigger,
+                    windowId: win.id,
+                    webContentsId: wcId,
+                    filePath: payload.filePath || "",
+                });
+            },
+            showWindow: () => {
+                win.setAlwaysOnTop(true, "screen-saver");
+                win.moveTop();
+                win.showInactive();
+                console.log(
+                    `[SAVE_TOAST_SHOWN] title=${payload.title} filePath=${payload.filePath || ""}`,
+                );
+                saveLogger.info("toast_window_shown", {
+                    windowId: win.id,
+                    webContentsId: wcId,
+                    filePath: payload.filePath || "",
+                    isVisible: win.isVisible(),
+                });
+            },
+            closeWindow: () => {
+                if (!win.isDestroyed()) {
+                    win.close();
+                }
+            },
+            fallbackNotify: () => {
+                fallbackSaveNotification(payload);
+            },
+            onLog: (level, step, meta) => {
+                saveLogger.log({
+                    level,
+                    source: "main",
+                    step,
+                    meta,
+                });
+            },
+        });
+        activeToastDelivery = { webContentsId: wcId, controller: delivery };
         win.on("closed", () => {
-            if (pendingToastDelivery === deliverToast) {
-                pendingToastDelivery = null;
+            delivery.onClosed();
+            if (activeToastDelivery?.controller === delivery) {
+                activeToastDelivery = null;
             }
             if (toastWindow === win) {
                 toastWindow = null;
@@ -3367,18 +3600,16 @@ function showToastWindow(payload: ToastPayload) {
                 console.warn(
                     `[TOAST_WINDOW_LOAD_FAIL] code=${errorCode} desc=${errorDescription}`,
                 );
-                if (!win.isDestroyed()) {
-                    win.close();
-                }
-                fallbackSaveNotification(payload);
+                delivery.onDidFailLoad(errorCode, errorDescription);
             },
         );
         rendererPath(win, "toast.html");
         win.webContents.once("did-finish-load", () => {
-            deliverToast();
+            delivery.onDidFinishLoad();
         });
     } catch (error) {
         console.warn("[TOAST_WINDOW_ERROR]", error);
+        saveLogger.error("toast_window_create_throw", error);
         fallbackSaveNotification(payload);
     }
 }
@@ -3449,48 +3680,105 @@ mainOn("windowShow", (_, e) => {
 });
 
 mainOn("save_file_path", async ([rawType]) => {
-    const type = normalizeSaveFormat(rawType);
-    const effectiveDir = resolveDefaultSaveDir(
-        store.get("保存.保存路径.图片"),
-        getPicturesDirSafe(),
-    );
-    if (store.get("保存.快速保存") && effectiveDir) {
-        return buildQuickSaveFilePath(effectiveDir, getFileName(), type);
-    }
-    const dialogDir = resolveDialogInitialDir(
-        store.get("保存.保存路径.图片"),
-        getPicturesDirSafe(),
-    );
     try {
-        const x = await dialog.showSaveDialog({
-            title: t("选择要保存的位置"),
-            defaultPath: dialogDir
-                ? join(dialogDir, `${getFileName()}.${type}`)
-                : `${getFileName()}.${type}`,
-            filters: buildSaveDialogFilters(type),
+        const type = normalizeSaveFormat(rawType);
+        const configuredDir = store.get("保存.保存路径.图片");
+        const picturesDir = getPicturesDirSafe();
+        const quickSave = Boolean(store.get("保存.快速保存"));
+        const effectiveDir = resolveDefaultSaveDir(configuredDir, picturesDir);
+        saveLogger.info("main_save_file_path_enter", {
+            rawType,
+            normalizedType: type,
+            quickSave,
+            configuredDir,
+            picturesDir,
+            effectiveDir,
+        });
+        if (quickSave && effectiveDir) {
+            const quickPath = buildQuickSaveFilePath(
+                effectiveDir,
+                getFileName(),
+                type,
+            );
+            saveLogger.info("main_save_file_path_quick_resolved", {
+                quickPath,
+                dirExists: existsSync(effectiveDir),
+            });
+            return quickPath;
+        }
+        const dialogDir = resolveDialogInitialDir(
+            configuredDir,
+            picturesDir,
+            undefined,
+            homedir(),
+        );
+        const defaultPath = dialogDir
+            ? join(dialogDir, `${getFileName()}.${type}`)
+            : `${getFileName()}.${type}`;
+        const x = await runWithSaveDialogOwner(async (ownerWin) => {
+            saveLogger.info("main_save_file_path_dialog_open", {
+                dialogDir,
+                defaultPath,
+                hasOwnerWindow: Boolean(ownerWin),
+                ownerWindowId: ownerWin?.id ?? null,
+            });
+            const dialogOptions: Electron.SaveDialogOptions = {
+                title: t("选择要保存的位置"),
+                defaultPath,
+                filters: buildSaveDialogFilters(type),
+            };
+            return ownerWin
+                ? await dialog.showSaveDialog(ownerWin, dialogOptions)
+                : await dialog.showSaveDialog(dialogOptions);
+        });
+        saveLogger.info("main_save_file_path_dialog_return", {
+            canceled: Boolean(x.canceled),
+            hasFilePath: Boolean(x.filePath),
+            filePath: x.filePath || "",
         });
         return x.canceled ? "" : x.filePath || "";
     } catch (error) {
         console.error("[SAVE_FILE_PATH_DIALOG_ERROR]", error);
+        saveLogger.error("main_save_file_path_dialog_throw", error, {
+            rawType,
+        });
         return "";
     }
 });
 
 mainOn("save_screenshot_file", ([filePath, data, options]) => {
     const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
+    saveLogger.info("main_save_screenshot_file_enter", {
+        filePath,
+        byteLength: buf.byteLength,
+        copyToClipboard: Boolean(options?.copyToClipboard),
+        parentDir: filePath ? dirname(filePath) : "",
+        parentExists: filePath ? existsSync(dirname(filePath)) : false,
+    });
     const res = writeScreenshotBuffer(filePath, buf);
     if (res.ok) {
         console.log(
             `[SCREENSHOT_SAVE] File written to ${res.filePath} (${buf.byteLength} bytes)`,
         );
+        saveLogger.info("main_save_screenshot_file_written", {
+            filePath: res.filePath,
+            byteLength: buf.byteLength,
+        });
         if (options?.copyToClipboard) {
             try {
                 const img = nativeImage.createFromBuffer(Buffer.from(buf));
                 if (!img.isEmpty()) {
                     clipboard.writeImage(img);
+                    saveLogger.info("main_save_copy_clipboard_ok");
                 }
             } catch (copyErr) {
                 console.warn("[SCREENSHOT_SAVE_COPY_WARN]", copyErr);
+                saveLogger.warn("main_save_copy_clipboard_warn", {
+                    message:
+                        copyErr instanceof Error
+                            ? copyErr.message
+                            : String(copyErr),
+                });
             }
         }
         store.set("保存.保存路径.图片", dirname(res.filePath));
@@ -3499,21 +3787,40 @@ mainOn("save_screenshot_file", ([filePath, data, options]) => {
         console.error(
             `[SCREENSHOT_SAVE_ERROR] path=${res.filePath} reason=${res.error}`,
         );
+        saveLogger.error(
+            "main_save_screenshot_file_failed",
+            new Error(res.error || "writeScreenshotBuffer failed"),
+            {
+                filePath: res.filePath,
+                error: res.error || "",
+            },
+        );
     }
     return res;
 });
 
 mainOn("save_error_dialog", async ([filePath, reason]) => {
-    const res = await dialog.showMessageBox({
-        type: "error",
-        title: `${app.name} ${t("保存文件失败")}`,
-        message: t("保存文件失败"),
-        detail: `${t("目标路径：")}${filePath || t("未指定")}\n${t("原因：")}${reason}`,
-        buttons: [t("重新选择位置"), t("返回选区")],
-        defaultId: 0,
-        cancelId: 1,
+    saveLogger.warn("main_save_error_dialog_open", { filePath, reason });
+    const res = await runWithSaveDialogOwner(async (ownerWin) => {
+        const msgOptions: Electron.MessageBoxOptions = {
+            type: "error",
+            title: `${app.name} ${t("保存文件失败")}`,
+            message: t("保存文件失败"),
+            detail: `${t("目标路径：")}${filePath || t("未指定")}\n${t("原因：")}${reason}`,
+            buttons: [t("重新选择位置"), t("返回选区")],
+            defaultId: 0,
+            cancelId: 1,
+        };
+        return ownerWin
+            ? await dialog.showMessageBox(ownerWin, msgOptions)
+            : await dialog.showMessageBox(msgOptions);
     });
-    return res.response === 0 ? "retry" : "back";
+    const action = res.response === 0 ? "retry" : "back";
+    saveLogger.info("main_save_error_dialog_return", {
+        response: res.response,
+        action,
+    });
+    return action;
 });
 
 mainOn("openSavedFolder", ([targetPath]) => {

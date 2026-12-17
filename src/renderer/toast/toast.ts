@@ -149,8 +149,49 @@ function renderToast(payload: ToastPayload) {
     scheduleClose(payload.durationMs ?? 6500);
 }
 
+function emitToastLog(
+    level: "info" | "warn" | "error",
+    step: string,
+    meta?: Record<string, unknown>,
+    error?: unknown,
+): void {
+    try {
+        renderSend("saveLog", [
+            {
+                level,
+                source: "renderer-toast",
+                step,
+                timestamp: new Date().toISOString(),
+                meta,
+                error:
+                    error !== undefined
+                        ? {
+                              name:
+                                  error instanceof Error ? error.name : "Error",
+                              message:
+                                  error instanceof Error
+                                      ? error.message
+                                      : String(error),
+                              stack:
+                                  error instanceof Error
+                                      ? error.stack
+                                      : undefined,
+                          }
+                        : undefined,
+            },
+        ]);
+    } catch {
+        // 日志发送失败不得影响 toast 渲染
+    }
+}
+
 renderOn("toastShow", ([payload]) => {
+    emitToastLog("info", "toast_show_recv", {
+        filePath: payload.filePath || "",
+        durationMs: payload.durationMs ?? 6500,
+    });
     renderToast(payload);
 });
 
+emitToastLog("info", "toast_ready_send");
 renderSend("toastReady", []);
