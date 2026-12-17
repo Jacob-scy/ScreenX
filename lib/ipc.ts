@@ -14,6 +14,7 @@ import type {
     DingStart,
     GithubUrlType,
     MainWinType,
+    ShortcutStatusEntry,
     setting,
     translateWinType,
     功能,
@@ -136,6 +137,10 @@ type Message = {
               key: string,
           ) => boolean)
         | ((type: "快捷键2", name: 功能, key: string) => boolean);
+    getShortcutStatuses: () => Record<string, ShortcutStatusEntry>;
+    shortcutStatusUpdated: (
+        statuses: Record<string, ShortcutStatusEntry>,
+    ) => void;
     reloadMainFromSetting: () => void;
     openSetting: (tab?: string) => void;
     settingSelectTab: (tab: string) => void;

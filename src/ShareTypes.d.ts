@@ -417,3 +417,16 @@ type EditToolsType =
     | "translate";
 
 type GithubUrlType = Omit<keyof setting["网络"]["github镜像"], "启用">;
+
+export type ShortcutGroup = "快捷键" | "全局工具快捷键";
+
+export type ShortcutStatusKind = "registered" | "failed" | "unset";
+
+export interface ShortcutStatusEntry {
+    id: string;
+    group: ShortcutGroup;
+    name: string;
+    key: string;
+    status: ShortcutStatusKind;
+    reason?: string;
+}

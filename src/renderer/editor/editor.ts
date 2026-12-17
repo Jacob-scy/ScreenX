@@ -3264,3 +3264,62 @@ function jumpToImgByRange(range: Range | undefined) {
 }
 
 editor.push("");
+
+let shortcutAlertDismissed = false;
+const shortcutAlertBar = view("x").style({
+    display: "none",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "8px",
+    padding: "6px 12px",
+    background: "rgba(229, 57, 53, 0.14)",
+    borderBottom: "1px solid rgba(229, 57, 53, 0.4)",
+    color: "#c62828",
+    fontSize: "12.5px",
+    zIndex: "999",
+});
+
+function renderEditorShortcutAlert(
+    statuses: Record<string, { name: string; key: string; status: string }>,
+) {
+    if (shortcutAlertDismissed) {
+        shortcutAlertBar.style({ display: "none" });
+        return;
+    }
+    const failed = Object.values(statuses || {}).filter(
+        (entry) => entry.status === "failed",
+    );
+    if (failed.length === 0) {
+        shortcutAlertBar.clear().style({ display: "none" });
+        return;
+    }
+    const listText = failed
+        .map((entry) => `${t(entry.name)} (${entry.key})`)
+        .join("、");
+    shortcutAlertBar
+        .clear()
+        .style({ display: "flex" })
+        .add([
+            txt(
+                t("以下快捷键可能被占用或无效：$1").replace("$1", listText),
+                true,
+            ),
+            view("x")
+                .style({ gap: "6px", flexShrink: "0" })
+                .add([
+                    button(noI18n(t("修改快捷键"))).on("click", () => {
+                        renderSend("openSetting", ["shortcuts"]);
+                    }),
+                    button(noI18n("×")).on("click", () => {
+                        shortcutAlertDismissed = true;
+                        shortcutAlertBar.style({ display: "none" });
+                    }),
+                ]),
+        ]);
+}
+
+document.body.prepend(shortcutAlertBar.el);
+renderEditorShortcutAlert(renderSendSync("getShortcutStatuses", []) || {});
+renderOn("shortcutStatusUpdated", ([statuses]) => {
+    renderEditorShortcutAlert(statuses || {});
+});

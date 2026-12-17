@@ -96,6 +96,7 @@ import {
     getPlatformShortcutDefaults,
     sanitizeSaveFileName,
 } from "./platform-defaults";
+import { createShortcutRegistry } from "./shortcut-registry";
 import {
     LATEST_META_URLS,
     RELEASE_PAGE_URL,
@@ -104,6 +105,9 @@ import {
 } from "./update-check";
 
 app.setName("ScreenX");
+if (process.platform === "win32") {
+    app.setAppUserModelId("com.personal.screenx");
+}
 
 const runPath = join(resolve(__dirname, ""), "../../");
 const tmpDir = join(tmpdir(), "ScreenX");
@@ -667,6 +671,82 @@ const 快捷键函数: Record<keyof setting["快捷键"], () => void> = {
 
 let contextMenu: Electron.Menu | null = null;
 let tray: Tray | null = null;
+let trayBalloonAction: (() => void) | null = null;
+
+const shortcutRegistry = createShortcutRegistry({
+    register: (accelerator, callback) =>
+        globalShortcut.register(accelerator, callback),
+    unregister: (accelerator) => globalShortcut.unregister(accelerator),
+    isRegistered: (accelerator) => globalShortcut.isRegistered(accelerator),
+});
+
+function updateTrayShortcutTooltip() {
+    if (!tray || tray.isDestroyed()) return;
+    const failed = shortcutRegistry.getFailedStatuses();
+    if (failed.length > 0) {
+        const failedSummary = failed
+            .map((entry) => `${entry.name}(${entry.key})`)
+            .join(", ");
+        tray.setToolTip(
+            `${app.getName()} - ${t("快捷键注册失败")}: ${failedSummary}`,
+        );
+    } else {
+        tray.setToolTip(app.getName());
+    }
+}
+
+function broadcastShortcutStatuses() {
+    const statuses = shortcutRegistry.getAllStatuses();
+    if (settingWindow && !settingWindow.isDestroyed()) {
+        mainSend(settingWindow.webContents, "shortcutStatusUpdated", [
+            statuses,
+        ]);
+    }
+    for (const entry of Object.values(mainWindowL)) {
+        if (entry?.win && !entry.win.isDestroyed()) {
+            mainSend(entry.win.webContents, "shortcutStatusUpdated", [
+                statuses,
+            ]);
+        }
+    }
+    updateTrayShortcutTooltip();
+}
+
+function notifyShortcutFailureVisible(failedKeys: string[]) {
+    const uniqueFailed = Array.from(new Set(failedKeys.filter(Boolean)));
+    if (uniqueFailed.length === 0) return;
+    const title = `${app.name} ${t("快捷键注册失败")}`;
+    const body = t("以下快捷键可能被占用或无效：$1").replace(
+        "$1",
+        uniqueFailed.join(", "),
+    );
+    if (process.platform === "win32" && tray && !tray.isDestroyed()) {
+        trayBalloonAction = () => {
+            createSettingWindow("shortcuts");
+        };
+        try {
+            tray.displayBalloon({
+                iconType: "warning",
+                title,
+                content: `${body}\n${t("点击打开快捷键设置")}`,
+            });
+            return;
+        } catch (err) {
+            console.warn("[TRAY_BALLOON_WARN]", err);
+        }
+    }
+    if (Notification.isSupported()) {
+        const notification = new Notification({
+            title,
+            body,
+            icon: join(runPath, "assets/logo/64x64.png"),
+        });
+        notification.on("click", () => {
+            createSettingWindow("shortcuts");
+        });
+        notification.show();
+    }
+}
 const trayIcons: Record<string, NativeImage> = {
     macTem: (() => {
         const icon = nativeImage.createFromPath(
@@ -964,6 +1044,9 @@ app.whenReady().then(() => {
         tray?.on("right-click", () => {
             if (contextMenu) tray?.popUpContextMenu(contextMenu);
         });
+        tray?.on("balloon-click", () => {
+            trayBalloonAction?.();
+        });
         if (contextMenu) tray?.setContextMenu(contextMenu);
     }
 
@@ -976,49 +1059,44 @@ app.whenReady().then(() => {
         }).show();
 
     console.log(`[SHORTCUT_REGISTER_PID] ${process.pid}`);
-    const failedShortcuts: string[] = [];
     const 快捷键 = store.get("快捷键");
     console.log("【快捷键配置】:", JSON.stringify(快捷键));
     for (const [k, m] of typedEntries(快捷键)) {
-        try {
-            if (m.key) {
-                const keyStr = m.key;
-                const ok = globalShortcut.register(keyStr, () => {
-                    const nowIso = new Date().toISOString();
-                    if (keyStr.toLowerCase() === "alt+c" || k === "截屏搜索") {
-                        console.log(`[REAL_ALT_C_KEYDOWN] ${nowIso}`);
-                        console.log(
-                            "[ALT_C_TO_SCREENSHOT] Calling startScreenshot from Alt+C",
-                        );
-                        try {
-                            startScreenshot(undefined, "global-shortcut");
-                        } catch (error) {
-                            console.error("[REAL_ALT_C_EXCEPTION]", error);
-                        }
-                    } else {
-                        console.log(
-                            `[GLOBAL_SHORTCUT_TRIGGER] key=${keyStr} action=${k}`,
-                        );
-                        快捷键函数[k]();
-                    }
-                });
-                console.log(
-                    `[SHORTCUT_REGISTER_RESULT] ${k}: ${keyStr} -> ok=${ok}`,
-                );
-                if (!ok) {
-                    failedShortcuts.push(keyStr);
-                }
-                if (keyStr.toLowerCase() === "alt+c") {
+        const keyStr = m.key || "";
+        const entry = shortcutRegistry.registerInitial(
+            "快捷键",
+            k,
+            keyStr,
+            () => {
+                const nowIso = new Date().toISOString();
+                if (keyStr.toLowerCase() === "alt+c" || k === "截屏搜索") {
+                    console.log(`[REAL_ALT_C_KEYDOWN] ${nowIso}`);
                     console.log(
-                        "[SHORTCUT_IS_REGISTERED] Alt+C =",
-                        globalShortcut.isRegistered("Alt+C"),
+                        "[ALT_C_TO_SCREENSHOT] Calling startScreenshot from Alt+C",
                     );
+                    try {
+                        startScreenshot(undefined, "global-shortcut");
+                    } catch (error) {
+                        console.error("[REAL_ALT_C_EXCEPTION]", error);
+                    }
+                } else {
+                    console.log(
+                        `[GLOBAL_SHORTCUT_TRIGGER] key=${keyStr} action=${k}`,
+                    );
+                    快捷键函数[k]();
                 }
-            }
-        } catch (error) {
-            console.error(`【注册快捷键异常】 ${k}:`, error);
-            if (m.key) {
-                failedShortcuts.push(m.key);
+            },
+        );
+        if (keyStr) {
+            const ok = entry.status === "registered";
+            console.log(
+                `[SHORTCUT_REGISTER_RESULT] ${k}: ${keyStr} -> ok=${ok}`,
+            );
+            if (keyStr.toLowerCase() === "alt+c") {
+                console.log(
+                    "[SHORTCUT_IS_REGISTERED] Alt+C =",
+                    globalShortcut.isRegistered("Alt+C"),
+                );
             }
         }
     }
@@ -1026,35 +1104,34 @@ app.whenReady().then(() => {
     const 工具快捷键 = store.get("全局工具快捷键");
     console.log("【全局工具快捷键配置】:", JSON.stringify(工具快捷键));
     for (const [k, m] of typedEntries(工具快捷键)) {
-        try {
-            if (m) {
-                const ok = globalShortcut.register(m, () => {
-                    console.log(`【触发全局工具快捷键】: ${k} (${m})`);
+        const keyStr = m || "";
+        const entry = shortcutRegistry.registerInitial(
+            "全局工具快捷键",
+            k,
+            keyStr,
+            () => {
+                console.log(`【触发全局工具快捷键】: ${k} (${keyStr})`);
+                if (isMac && k === "long") {
+                    startLongScreenshot("global-shortcut");
+                } else {
                     sendCaptureEvent(undefined, k as 功能);
-                });
-                console.log(`【注册全局工具快捷键】 ${k}: ${m} -> 结果: ${ok}`);
-                if (!ok) {
-                    failedShortcuts.push(m);
                 }
-            }
-        } catch (error) {
-            console.error(`【注册全局工具快捷键异常】 ${k}:`, error);
-            if (m) {
-                failedShortcuts.push(m);
-            }
+            },
+        );
+        if (keyStr) {
+            const ok = entry.status === "registered";
+            console.log(
+                `【注册全局工具快捷键】 ${k}: ${keyStr} -> 结果: ${ok}`,
+            );
         }
     }
 
-    if (failedShortcuts.length > 0) {
-        const uniqueFailed = Array.from(new Set(failedShortcuts));
-        new Notification({
-            title: `${app.name} ${t("快捷键注册失败")}`,
-            body: t("以下快捷键可能被占用或无效：$1").replace(
-                "$1",
-                uniqueFailed.join(", "),
-            ),
-            icon: join(runPath, "assets/logo/64x64.png"),
-        }).show();
+    updateTrayShortcutTooltip();
+    const failedStartupEntries = shortcutRegistry.getFailedStatuses();
+    if (failedStartupEntries.length > 0) {
+        notifyShortcutFailureVisible(
+            failedStartupEntries.map((entry) => entry.key),
+        );
     }
 
     // tmp目录
@@ -2308,58 +2385,17 @@ mainOn("theme", ([arg1]) => {
     store.set("全局.深色模式", arg1);
 });
 
-function registerHotkeyWithRollback(
-    label: string,
-    oldKey: string,
-    nextKey: string,
-    cb: () => void,
-): boolean {
-    if (oldKey) {
-        try {
-            globalShortcut.unregister(oldKey);
-        } catch (unregError) {
-            console.warn(
-                `[HOTKEY_UNREGISTER_WARN] ${label} (${oldKey}):`,
-                unregError,
-            );
-        }
-    }
-    if (!nextKey) {
-        return true;
-    }
-    let ok = false;
-    try {
-        ok = globalShortcut.register(nextKey, cb);
-    } catch (error) {
-        console.error(`[HOTKEY_REGISTER_ERROR] ${label} (${nextKey}):`, error);
-        ok = false;
-    }
-    if (ok) {
-        return true;
-    }
-    console.warn(`[HOTKEY_REGISTER_CONFLICT] ${label}: ${nextKey}`);
-    if (oldKey && oldKey !== nextKey) {
-        try {
-            const restored = globalShortcut.register(oldKey, cb);
-            if (!restored) {
-                console.error(`[HOTKEY_ROLLBACK_FAILED] ${label}: ${oldKey}`);
-            }
-        } catch (rollbackError) {
-            console.error(
-                `[HOTKEY_ROLLBACK_ERROR] ${label} (${oldKey}):`,
-                rollbackError,
-            );
-        }
-    }
-    return false;
-}
+mainOn("getShortcutStatuses", () => {
+    return shortcutRegistry.getAllStatuses();
+});
 
 mainOn("hotkey", ([type, name, key]) => {
     if (type === "快捷键") {
         // @ts-ignore
         const oldKey = (store.get(`快捷键.${name}.key`) as string) || "";
-        const ok = registerHotkeyWithRollback(
-            `快捷键.${name}`,
+        const res = shortcutRegistry.updateHotkey(
+            "快捷键",
+            name,
             oldKey,
             key,
             () => {
@@ -2373,16 +2409,21 @@ mainOn("hotkey", ([type, name, key]) => {
                 }
             },
         );
-        if (ok && isMac) {
+        if (res.ok && isMac) {
             // @ts-ignore
             store.set(`快捷键.${name}.key`, key);
         }
-        return ok;
+        if (!res.ok) {
+            notifyShortcutFailureVisible([key]);
+        }
+        broadcastShortcutStatuses();
+        return res.ok;
     }
     // @ts-ignore
     const oldKey = (store.get(`全局工具快捷键.${name}`) as string) || "";
-    const ok = registerHotkeyWithRollback(
-        `全局工具快捷键.${name}`,
+    const res = shortcutRegistry.updateHotkey(
+        "全局工具快捷键",
+        name,
         oldKey,
         key,
         () => {
@@ -2393,11 +2434,15 @@ mainOn("hotkey", ([type, name, key]) => {
             }
         },
     );
-    if (ok && isMac) {
+    if (res.ok && isMac) {
         // @ts-ignore
         store.set(`全局工具快捷键.${name}`, key);
     }
-    return ok;
+    if (!res.ok) {
+        notifyShortcutFailureVisible([key]);
+    }
+    broadcastShortcutStatuses();
+    return res.ok;
 });
 
 // 长截屏
