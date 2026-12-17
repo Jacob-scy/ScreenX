@@ -1229,6 +1229,7 @@ function runSave() {
         i.el.className = "";
     }
     let i = type2N.indexOf(store.get("保存.默认格式"));
+    if (i < 0) i = 0;
     els[i].el.className = "suffix_h";
     toHotkeyScope("c_bar");
     hotkeys("enter", "c_bar", () => {
@@ -1251,20 +1252,35 @@ function runSave() {
     });
 }
 async function save(message: string) {
-    if (!message) return;
-    const handleSaveError = (reason: string) => {
-        console.error("[SCREENSHOT_SAVE_ERROR]", reason);
+    if (!message) {
         renderSend("clip_show", []);
-        renderSend("noti", [{ title: t("保存文件失败"), body: reason }]);
-    };
+        return;
+    }
     const iType = message.split(".")?.pop()?.toLowerCase() as
         | setting["保存"]["默认格式"]
         | undefined;
     const _type = iType && saveTypeList.includes(iType) ? iType : type;
 
+    const handleSaveError = async (targetPath: string, reason: string) => {
+        console.error("[SCREENSHOT_SAVE_ERROR]", targetPath, reason);
+        const action = renderSendSync("save_error_dialog", [
+            targetPath,
+            reason,
+        ]);
+        if (action === "retry") {
+            const nextPath = renderSendSync("clip_save", [_type]);
+            if (nextPath) {
+                await save(nextPath);
+            } else {
+                renderSend("clip_show", []);
+            }
+            return;
+        }
+        renderSend("clip_show", []);
+    };
+
     if (_type !== "svg") store.set("保存.默认格式", _type);
 
-    const fs = require("node:fs");
     let dataBuffer: Buffer;
     try {
         if (_type === "svg") dataBuffer = Buffer.from(getClipPhotoSVG());
@@ -1296,7 +1312,7 @@ async function save(message: string) {
                 f = await getBlob(nc, "image/webp");
             }
             if (!f) {
-                handleSaveError(t("图片编码失败，请重试"));
+                await handleSaveError(message, t("图片编码失败，请重试"));
                 return;
             }
             dataBuffer = Buffer.from(await f.arrayBuffer());
@@ -1305,29 +1321,29 @@ async function save(message: string) {
             }
         }
     } catch (err) {
-        handleSaveError(
+        await handleSaveError(
+            message,
             err instanceof Error ? err.message : t("图片编码失败，请重试"),
         );
         return;
     }
 
-    fs.writeFile(message, dataBuffer, (err: Error | null) => {
-        if (!err) {
-            console.log(
-                `[SCREENSHOT_SAVE] File written to ${message} (${dataBuffer.length} bytes)`,
-            );
-            console.log("[SCREENSHOT_COMPLETE] Successfully saved to disk");
-            renderSend("ok_save", [message]);
-            toolsX.close.f();
-        } else if (process.platform === "darwin") {
-            renderSend("clip_show", []);
-            renderSend("noti", [
-                { title: t("保存文件失败"), body: err.message },
-            ]);
-        } else {
-            handleSaveError(err.message);
-        }
-    });
+    const writeRes = renderSendSync("save_screenshot_file", [
+        message,
+        dataBuffer,
+    ]);
+    if (writeRes?.ok) {
+        console.log(
+            `[SCREENSHOT_SAVE] File written to ${writeRes.filePath} (${dataBuffer.length} bytes)`,
+        );
+        console.log("[SCREENSHOT_COMPLETE] Successfully saved to disk");
+        toolsX.close.f();
+    } else {
+        await handleSaveError(
+            writeRes?.filePath || message,
+            writeRes?.error || t("保存文件失败"),
+        );
+    }
 }
 
 function getClipPhotoSVG() {
@@ -3811,7 +3827,12 @@ const suffixList = saveTypeList.map((i) =>
             type = i;
             showSaveBar(false);
             renderSend("clip_hide", []);
-            save(renderSendSync("clip_save", [i]));
+            const filePath = renderSendSync("clip_save", [i]);
+            if (filePath) {
+                void save(filePath);
+            } else {
+                renderSend("clip_show", []);
+            }
         }),
 );
 view().attr({ id: "suffix" }).add(suffixList).addInto(saveType);

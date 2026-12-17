@@ -430,3 +430,18 @@ export interface ShortcutStatusEntry {
     status: ShortcutStatusKind;
     reason?: string;
 }
+
+export interface SaveScreenshotResult {
+    ok: boolean;
+    filePath: string;
+    error?: string;
+}
+
+export interface ToastPayload {
+    title: string;
+    body: string;
+    filePath?: string;
+    openSettingTab?: string;
+    actionLabel?: string;
+    durationMs?: number;
+}

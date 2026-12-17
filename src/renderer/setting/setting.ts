@@ -495,6 +495,51 @@ const s: Partial<settingItem<SettingPath>> = {
         el: () => input(),
     },
     // 代码提示
+    "保存.保存路径.图片": {
+        name: "默认保存目录",
+        desc: "截屏保存的默认文件夹位置，留空时默认使用系统图片目录",
+        el: () => {
+            const fallbackDir = renderSendSync("getDefaultPicturesDir", []);
+            const pathInput = xPath(true);
+            const openBtn = button(noI18n(t("打开目录"))).on("click", () => {
+                const target = pathInput.gv.trim() || fallbackDir;
+                if (target) {
+                    const ok = renderSendSync("openSavedFolder", [target]);
+                    if (!ok) {
+                        alert(`${t("保存目录不存在或不可访问：")}${target}`);
+                    }
+                }
+            });
+            const hint = comment("").style({ margin: "0" });
+            const updateHint = (val: string) => {
+                const effective = val.trim() || fallbackDir;
+                hint.sv(
+                    effective
+                        ? `${t("当前实际保存目录：")}${effective}`
+                        : t("未设置默认保存目录"),
+                );
+            };
+            pathInput.on("input", () => {
+                updateHint(pathInput.gv);
+                wrap.el.dispatchEvent(new CustomEvent("input"));
+            });
+            const wrap = view("y")
+                .style({ alignItems: "flex-end", gap: "4px" })
+                .add([
+                    xGroup("x")
+                        .style({ alignItems: "center" })
+                        .add([pathInput, openBtn]),
+                    hint,
+                ])
+                .bindGet(() => pathInput.gv)
+                .bindSet((v: string) => {
+                    const displayVal = v || fallbackDir;
+                    pathInput.sv(displayVal);
+                    updateHint(displayVal);
+                });
+            return wrap;
+        },
+    },
     "保存.默认格式": {
         name: "截屏默认格式",
         el: (v) =>
@@ -1580,6 +1625,7 @@ const main: {
             {
                 title: "保存设置",
                 settings: [
+                    "保存.保存路径.图片",
                     "快速截屏.路径",
                     "保存.默认格式",
                     "保存.保存并复制",

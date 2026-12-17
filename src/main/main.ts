@@ -71,6 +71,7 @@ import type {
     EditToolsType,
     GithubUrlType,
     MainWinType,
+    ToastPayload,
     setting,
     translateWinType,
     功能,
@@ -96,6 +97,13 @@ import {
     getPlatformShortcutDefaults,
     sanitizeSaveFileName,
 } from "./platform-defaults";
+import {
+    buildQuickSaveFilePath,
+    resolveDefaultSaveDir,
+    resolveDialogInitialDir,
+    sanitizeSaveTargetFileName,
+    writeScreenshotBuffer,
+} from "./save-manager";
 import { createShortcutRegistry } from "./shortcut-registry";
 import {
     LATEST_META_URLS,
@@ -1517,24 +1525,29 @@ mainOn("clip_hide", async () => {
     hideClip();
 });
 mainOn("clip_save", async ([type]) => {
-    const savedPath = store.get("保存.保存路径.图片") || "";
-    const x = await dialog.showSaveDialog({
-        title: t("选择要保存的位置"),
-        defaultPath: savedPath
-            ? join(savedPath, `${getFileName()}.${type}`)
-            : undefined,
-        filters: [{ name: t("图像"), extensions: [type] }],
-    });
+    const initialDir = resolveDialogInitialDir(
+        store.get("保存.保存路径.图片"),
+        getPicturesDirSafe(),
+    );
+    try {
+        const x = await dialog.showSaveDialog({
+            title: t("选择要保存的位置"),
+            defaultPath: initialDir
+                ? join(initialDir, `${getFileName()}.${type}`)
+                : `${getFileName()}.${type}`,
+            filters: [{ name: t("图像"), extensions: [type] }],
+        });
 
-    if (!x.filePath) {
-        new Notification({
-            title: `${app.name} ${t("保存文件失败")}`,
-            body: t("用户已取消保存"),
-            icon: join(runPath, "assets/logo/64x64.png"),
-        }).show();
+        if (!x.filePath) {
+            await fullScreen();
+            return "";
+        }
+        return x.filePath;
+    } catch (error) {
+        console.error("[CLIP_SAVE_DIALOG_ERROR]", error);
         await fullScreen();
+        return "";
     }
-    return x.filePath || "";
 });
 mainOn("clip_ding", ([img, type, rect]) => {
     createDingWindow(rect.x, rect.y, rect.w, rect.h, img, type);
@@ -3192,6 +3205,14 @@ function minViews(mainWindow?: BrowserWindow) {
     }
 }
 
+function getPicturesDirSafe(): string {
+    try {
+        return app.getPath("pictures");
+    } catch {
+        return "";
+    }
+}
+
 /** 生成一个文件名 */
 function getFileName() {
     const saveNameTime = time_format(
@@ -3200,11 +3221,76 @@ function getFileName() {
     ).replace("\\", "");
     const fileName =
         store.get("保存名称.前缀") + saveNameTime + store.get("保存名称.后缀");
-    return sanitizeSaveFileName(fileName, process.platform);
+    return sanitizeSaveTargetFileName(
+        sanitizeSaveFileName(fileName, process.platform),
+        process.platform,
+    );
+}
+
+let toastWindow: BrowserWindow | null = null;
+
+function showToastWindow(payload: ToastPayload) {
+    try {
+        if (toastWindow && !toastWindow.isDestroyed()) {
+            toastWindow.close();
+        }
+        const workArea = screen.getPrimaryDisplay().workArea;
+        const width = 400;
+        const height = 122;
+        const win = new BrowserWindow({
+            x: workArea.x + workArea.width - width - 16,
+            y: workArea.y + workArea.height - height - 16,
+            width,
+            height,
+            frame: false,
+            transparent: true,
+            alwaysOnTop: true,
+            skipTaskbar: true,
+            resizable: false,
+            minimizable: false,
+            maximizable: false,
+            hasShadow: false,
+            show: false,
+            webPreferences: {
+                nodeIntegration: true,
+                contextIsolation: false,
+                sandbox: false,
+            },
+        });
+        toastWindow = win;
+        win.on("closed", () => {
+            if (toastWindow === win) {
+                toastWindow = null;
+            }
+        });
+        rendererPath(win, "toast.html");
+        win.webContents.once("did-finish-load", () => {
+            if (win.isDestroyed()) return;
+            mainSend(win.webContents, "toastShow", [payload]);
+            win.showInactive();
+        });
+    } catch (error) {
+        console.warn("[TOAST_WINDOW_ERROR]", error);
+    }
 }
 
 /** 提示保存成功 */
 function noti(filePath: string) {
+    if (process.platform === "win32") {
+        trayBalloonAction = () => {
+            if (existsSync(filePath)) {
+                shell.showItemInFolder(filePath);
+            }
+        };
+        showToastWindow({
+            title: `${app.name} ${t("保存文件成功")}`,
+            body: `${t("已保存文件到")} ${filePath}`,
+            filePath,
+            actionLabel: t("打开所在文件夹"),
+            durationMs: 6500,
+        });
+        return;
+    }
     const notification = new Notification({
         title: `${app.name} ${t("保存文件成功")}`,
         body: `${t("已保存文件到")} ${filePath}`,
@@ -3254,17 +3340,79 @@ mainOn("windowShow", (_, e) => {
 });
 
 mainOn("save_file_path", async ([type]) => {
-    const savedPath = store.get("保存.保存路径.图片") || "";
-    const defaultPath = join(savedPath, `${getFileName()}.${type}`);
-    if (store.get("保存.快速保存") && savedPath) {
-        return defaultPath;
+    const effectiveDir = resolveDefaultSaveDir(
+        store.get("保存.保存路径.图片"),
+        getPicturesDirSafe(),
+    );
+    if (store.get("保存.快速保存") && effectiveDir) {
+        return buildQuickSaveFilePath(effectiveDir, getFileName(), type);
     }
-    const x = await dialog.showSaveDialog({
-        title: t("选择要保存的位置"),
-        defaultPath: savedPath ? defaultPath : undefined,
-        filters: [{ name: t("图像"), extensions: [type] }],
+    const dialogDir = resolveDialogInitialDir(
+        store.get("保存.保存路径.图片"),
+        getPicturesDirSafe(),
+    );
+    try {
+        const x = await dialog.showSaveDialog({
+            title: t("选择要保存的位置"),
+            defaultPath: dialogDir
+                ? join(dialogDir, `${getFileName()}.${type}`)
+                : `${getFileName()}.${type}`,
+            filters: [{ name: t("图像"), extensions: [type] }],
+        });
+        return x.filePath || "";
+    } catch (error) {
+        console.error("[SAVE_FILE_PATH_DIALOG_ERROR]", error);
+        return "";
+    }
+});
+
+mainOn("save_screenshot_file", ([filePath, data]) => {
+    const buf = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const res = writeScreenshotBuffer(filePath, buf);
+    if (res.ok) {
+        console.log(
+            `[SCREENSHOT_SAVE] File written to ${res.filePath} (${buf.byteLength} bytes)`,
+        );
+        store.set("保存.保存路径.图片", dirname(res.filePath));
+        noti(res.filePath);
+    } else {
+        console.error(
+            `[SCREENSHOT_SAVE_ERROR] path=${res.filePath} reason=${res.error}`,
+        );
+    }
+    return res;
+});
+
+mainOn("save_error_dialog", async ([filePath, reason]) => {
+    const res = await dialog.showMessageBox({
+        type: "error",
+        title: `${app.name} ${t("保存文件失败")}`,
+        message: t("保存文件失败"),
+        detail: `${t("目标路径：")}${filePath || t("未指定")}\n${t("原因：")}${reason}`,
+        buttons: [t("重新选择位置"), t("返回选区")],
+        defaultId: 0,
+        cancelId: 1,
     });
-    return x.filePath || "";
+    return res.response === 0 ? "retry" : "back";
+});
+
+mainOn("openSavedFolder", ([targetPath]) => {
+    const trimmed = (targetPath ?? "").trim();
+    if (!trimmed || !existsSync(trimmed)) return false;
+    try {
+        if (statSync(trimmed).isDirectory()) {
+            shell.openPath(trimmed);
+        } else {
+            shell.showItemInFolder(trimmed);
+        }
+        return true;
+    } catch {
+        return false;
+    }
+});
+
+mainOn("getDefaultPicturesDir", () => {
+    return getPicturesDirSafe();
 });
 
 mainOn("ok_save", ([arg]) => {

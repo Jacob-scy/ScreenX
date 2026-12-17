@@ -14,7 +14,9 @@ import type {
     DingStart,
     GithubUrlType,
     MainWinType,
+    SaveScreenshotResult,
     ShortcutStatusEntry,
+    ToastPayload,
     setting,
     translateWinType,
     功能,
@@ -84,6 +86,14 @@ type Message = {
         po: { x: number; y: number };
     };
     save_file_path: (type: string) => string;
+    save_screenshot_file: (
+        filePath: string,
+        data: Uint8Array,
+    ) => SaveScreenshotResult;
+    save_error_dialog: (filePath: string, reason: string) => "retry" | "back";
+    openSavedFolder: (targetPath: string) => boolean;
+    getDefaultPicturesDir: () => string;
+    toastShow: (payload: ToastPayload) => void;
     ok_save: (m: string) => void;
     clip_stop_long: () => void;
     mac_long_state: (running: boolean) => void;
