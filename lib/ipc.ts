@@ -191,6 +191,7 @@ type Message = {
     browserUrl: (id: number, url: string) => void;
     browserLoad: (id: number, load: boolean) => void;
     userDataPath: () => string;
+    isPortableMode: () => boolean;
     githubUrl: (path: string, _type?: GithubUrlType | "auto") => string;
     getScreens: () => Display[];
     getLogs: () => {

@@ -115,6 +115,7 @@ import {
     evaluateLatestUpdate,
     versionCompare,
 } from "./update-check";
+import { resolveUserDataPath } from "./user-data-path";
 
 app.setName("ScreenX");
 if (process.platform === "win32") {
@@ -124,27 +125,24 @@ if (process.platform === "win32") {
 const runPath = join(resolve(__dirname, ""), "../../");
 const tmpDir = join(tmpdir(), "ScreenX");
 
-// 自定义用户路径
+// 自定义用户路径 / 便携版隔离（检测 exe 同目录 portable.flag -> ./data）
+const resolvedUserData = resolveUserDataPath({
+    argv: process.argv.slice(1),
+    execPath: process.execPath,
+    runPath,
+    isPackaged: app.isPackaged,
+});
 try {
-    let preloadConfig = "";
-    try {
-        preloadConfig = readFileSync(join(runPath, "preload_config"))
-            .toString()
-            .trim();
-        if (preloadConfig.startsWith("."))
-            preloadConfig = join(runPath, preloadConfig);
-    } catch (error) {}
-    const portable = "portable";
-    const userDataPath =
-        minimist(process.argv.slice(1)).userData ||
-        preloadConfig ||
-        (statSync(join(runPath, portable)).isDirectory()
-            ? join(runPath, portable)
-            : "");
-    console.log(`userDataPath: ${userDataPath}`);
-
-    if (userDataPath) app.setPath("userData", userDataPath);
-} catch (e) {}
+    if (resolvedUserData.userDataPath) {
+        mkdirSync(resolvedUserData.userDataPath, { recursive: true });
+        app.setPath("userData", resolvedUserData.userDataPath);
+    }
+    console.log(
+        `[USER_DATA_PATH] mode=${resolvedUserData.mode} portable=${resolvedUserData.isPortable} path=${app.getPath("userData")}`,
+    );
+} catch (e) {
+    console.error("[USER_DATA_PATH_ERROR]", e);
+}
 
 app.name = "ScreenX";
 
@@ -3442,6 +3440,9 @@ mainOn("runPath", () => {
 });
 mainOn("userDataPath", () => {
     return app.getPath("userData");
+});
+mainOn("isPortableMode", () => {
+    return resolvedUserData.isPortable;
 });
 
 mainOn("systemLan", () => {

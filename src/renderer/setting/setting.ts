@@ -1505,6 +1505,7 @@ const xs: Record<
         el: () => {
             const configPath = renderSendSync("userDataPath", []);
             const runPath = renderSendSync("runPath", []);
+            const portableMode = renderSendSync("isPortableMode", []);
             const portablePath = path.join(runPath, "portable");
 
             const portableConfigBtn = button("改为便携版");
@@ -1515,7 +1516,7 @@ const xs: Record<
                         "配置目录：",
                         "",
                         pathEl(configPath),
-                        fs.existsSync(portablePath)
+                        portableMode || fs.existsSync(portablePath)
                             ? "便携版"
                             : portableConfigBtn,
                     ]),
