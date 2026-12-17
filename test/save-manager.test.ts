@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
     buildQuickSaveFilePath,
+    buildSaveDialogFilters,
+    normalizeSaveFormat,
     resolveDefaultSaveDir,
     resolveDialogInitialDir,
     sanitizeSaveTargetFileName,
@@ -95,6 +97,25 @@ describe("save-manager - 截图保存路径解析与成功/失败路径校验", 
         expect(res.ok).toBe(false);
         expect(res.filePath).toBe(badPath);
         expect(res.error).toContain("保存目录不存在或不可访问");
+    });
+
+    it("normalizeSaveFormat 与 buildSaveDialogFilters 将首选格式置顶并保留其余格式供对话框切换", () => {
+        expect(normalizeSaveFormat("jpeg")).toBe("jpg");
+        expect(normalizeSaveFormat("")).toBe("png");
+        expect(normalizeSaveFormat("BMP")).toBe("bmp");
+
+        const jpgFirst = buildSaveDialogFilters("jpeg");
+        expect(jpgFirst[0]).toEqual({
+            name: "JPEG (*.jpg)",
+            extensions: ["jpg", "jpeg"],
+        });
+        expect(jpgFirst.map((f) => f.extensions[0])).toEqual([
+            "jpg",
+            "png",
+            "webp",
+            "bmp",
+            "svg",
+        ]);
     });
 
     it("保存失败路径：目标路径是文件夹、空路径或空数据时返回明确错误", () => {

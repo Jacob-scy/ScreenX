@@ -139,4 +139,42 @@ describe("createClipWindowState - keepClip 重载竞态与持续监听", () => {
         // 临时 once 监听器已被移除，仅剩持久生命周期监听器
         expect(win.webContents.listenerCount("did-finish-load")).toBe(1);
     });
+
+    it("等待就绪期间窗口被关闭/销毁后，超时定时器不会触发 Object has been destroyed 异常", async () => {
+        const win = new FakeClipWindow();
+        const origWebContents = win.webContents;
+        Object.defineProperty(win, "webContents", {
+            get() {
+                if (win.destroyed) {
+                    throw new TypeError("Object has been destroyed");
+                }
+                return origWebContents;
+            },
+        });
+
+        const state = createClipWindowState({
+            createWindow: () => win,
+            timeoutMs: 1200,
+        });
+
+        state.initWindow();
+        const p = state.getReadyWindow();
+
+        // 模拟窗口在超时前被外部销毁（未走 closeWindow）
+        win.destroyed = true;
+        expect(() => vi.advanceTimersByTime(1200)).not.toThrow();
+        await p;
+        expect(state.isLoaded()).toBe(false);
+
+        // 模拟通过 closeWindow() 主动关闭窗口：定时器应被立即清理
+        const win2 = new FakeClipWindow();
+        const state2 = createClipWindowState({
+            createWindow: () => win2,
+            timeoutMs: 1200,
+        });
+        state2.initWindow();
+        void state2.getReadyWindow();
+        state2.closeWindow();
+        expect(() => vi.advanceTimersByTime(1200)).not.toThrow();
+    });
 });
