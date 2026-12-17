@@ -89,11 +89,13 @@ type Message = {
     save_screenshot_file: (
         filePath: string,
         data: Uint8Array,
+        options?: { copyToClipboard?: boolean },
     ) => SaveScreenshotResult;
     save_error_dialog: (filePath: string, reason: string) => "retry" | "back";
     openSavedFolder: (targetPath: string) => boolean;
     getDefaultPicturesDir: () => string;
     toastShow: (payload: ToastPayload) => void;
+    toastReady: () => void;
     ok_save: (m: string) => void;
     clip_stop_long: () => void;
     mac_long_state: (running: boolean) => void;
@@ -206,13 +208,14 @@ type Message = {
 };
 
 const name = "ipc";
+const invokeName = "ipc_invoke";
 
 // biome-ignore lint/suspicious/noExplicitAny: <explanation>
 const renderOnData = new Map<string, ((data: any) => void)[]>();
 const mainOnData = new Map<
     string,
     // biome-ignore lint/suspicious/noExplicitAny: <explanation>
-    ((data: any, event: Electron.IpcMainEvent) => any)[]
+    ((data: any, event: any) => any)[]
 >();
 
 function mainSend<K extends keyof Message>(
@@ -244,6 +247,18 @@ function renderSendSync<K extends keyof Message>(
     data: Parameters<Message[K]>,
 ): ReturnType<Message[K]> {
     return ipcRenderer.sendSync(name, key, data);
+}
+
+/**
+ * 异步请求-响应 IPC（基于 ipcRenderer.invoke / ipcMain.handle）：
+ * 适用于原生对话框（showSaveDialog / showOpenDialog / showMessageBox）与大文件写盘，
+ * 避免 Windows 上 sendSync 阻塞渲染线程与原生模态消息循环互锁。
+ */
+function renderInvoke<K extends keyof Message>(
+    key: K,
+    data: Parameters<Message[K]>,
+): Promise<ReturnType<Message[K]>> {
+    return ipcRenderer.invoke(invokeName, key, data);
 }
 
 function mainOn<K extends keyof Message>(
@@ -306,11 +321,13 @@ ipcRenderer?.on(name, (event, key, data) => {
     }
 });
 
+type IpcSenderEvent = Pick<Electron.IpcMainEvent, "sender" | "senderFrame">;
+
 /**
  * 取 IPC 事件对应的渲染进程页面 URL。
  * 主路径为 event.sender.getURL()；senderFrame 自 Electron 43 起废弃，仅作兜底。
  */
-function getSenderUrl(event: Electron.IpcMainEvent): string {
+function getSenderUrl(event: IpcSenderEvent): string {
     try {
         const url = event.sender.getURL();
         if (url) return url;
@@ -326,7 +343,7 @@ function getSenderUrl(event: Electron.IpcMainEvent): string {
  * - http:/https: 且 hostname 为 localhost / 127.0.0.1（electron-vite dev server）
  * 其余来源（远程页面、自定义协议、无法解析的 URL）一律视为不可信。
  */
-export function isTrustedIpcSender(event: Electron.IpcMainEvent): boolean {
+export function isTrustedIpcSender(event: IpcSenderEvent): boolean {
     let parsed: URL;
     try {
         parsed = new URL(getSenderUrl(event));
@@ -389,13 +406,54 @@ export function createIpcMainHandler() {
     };
 }
 
+/**
+ * 异步 invoke 分发器工厂：与 createIpcMainHandler 复用同一份 mainOnData 与可信来源白名单，
+ * 不阻塞渲染进程线程，专门承载原生文件对话框、弹窗与二进制落盘等异步主进程操作。
+ */
+export function createIpcInvokeHandler() {
+    return async (
+        event: IpcSenderEvent,
+        key: unknown,
+        data: unknown,
+    ): Promise<unknown> => {
+        if (!isTrustedIpcSender(event)) {
+            console.warn(
+                `[ipc] 已拒绝不可信来源的 IPC invoke: key=${String(key)} url=${getSenderUrl(event)}`,
+            );
+            return undefined;
+        }
+        const callbacks = mainOnData.get(key as string);
+        if (!callbacks) {
+            console.log(`ipcMain.handle: ${String(key)} not found`);
+            return undefined;
+        }
+        let lastResult: unknown = undefined;
+        for (const callback of callbacks) {
+            try {
+                const result = await callback(data, event);
+                if (result !== undefined) {
+                    lastResult = result;
+                }
+            } catch (error) {
+                console.error(
+                    `[ipc] invoke 处理器抛出异常: key=${String(key)}`,
+                    error,
+                );
+            }
+        }
+        return lastResult;
+    };
+}
+
 ipcMain?.on(name, createIpcMainHandler());
+ipcMain?.handle(invokeName, createIpcInvokeHandler());
 
 export {
     mainSend,
     renderOn,
     renderSend,
     renderSendSync,
+    renderInvoke,
     mainOn,
     mainOnReflect,
 };

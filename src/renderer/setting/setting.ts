@@ -74,7 +74,12 @@ import {
 import { normalizeMacAcceleratorFromKeyEvent } from "../../../lib/mac-capture-utils";
 
 import { githubMirrorList } from "../../../lib/github_mirror";
-import { renderOn, renderSend, renderSendSync } from "../../../lib/ipc";
+import {
+    renderInvoke,
+    renderOn,
+    renderSend,
+    renderSendSync,
+} from "../../../lib/ipc";
 import { xget, xset } from "../../../lib/store/parse";
 import time_format from "../../../lib/time_format";
 import { safeJSONParse, tryD, tryx } from "../../../lib/utils";
@@ -2386,8 +2391,8 @@ function xPath(dir: boolean) {
         el.el.dispatchEvent(new CustomEvent("input"));
     });
     const b = button(iconEl("file"))
-        .on("click", () => {
-            const path = renderSendSync("selectPath", [
+        .on("click", async () => {
+            const path = await renderInvoke("selectPath", [
                 i.gv,
                 dir ? ["openDirectory"] : ["openFile"],
             ]);

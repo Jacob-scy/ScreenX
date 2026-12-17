@@ -43,6 +43,14 @@ export function createClipWindowState<W extends ClipWindowLike>(
     let currentWindow: W | null = null;
     let loaded = false;
     let pendingReady: Promise<W> | null = null;
+    let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function clearPendingTimer() {
+        if (pendingTimer !== null) {
+            clearTimeout(pendingTimer);
+            pendingTimer = null;
+        }
+    }
 
     function attachLifecycleListeners(win: W) {
         win.webContents.on("did-start-loading", () => {
@@ -59,6 +67,7 @@ export function createClipWindowState<W extends ClipWindowLike>(
     }
 
     function initWindow(): W {
+        clearPendingTimer();
         loaded = false;
         pendingReady = null;
         const win = options.createWindow();
@@ -96,18 +105,27 @@ export function createClipWindowState<W extends ClipWindowLike>(
             const onLoad = () => {
                 if (settled) return;
                 settled = true;
-                clearTimeout(timer);
+                clearPendingTimer();
                 loaded = true;
                 pendingReady = null;
                 console.log("[GET_CLIP_WIN_RESOLVE] did-finish-load triggered");
                 console.log("[GET_CLIP_WIN_RETURN] Returning window on load");
                 resolve(targetWin);
             };
-            const timer = setTimeout(() => {
+            clearPendingTimer();
+            pendingTimer = setTimeout(() => {
+                pendingTimer = null;
                 if (settled) return;
                 settled = true;
-                targetWin.webContents.removeListener("did-finish-load", onLoad);
-                loaded = true;
+                if (!targetWin.isDestroyed()) {
+                    try {
+                        targetWin.webContents.removeListener(
+                            "did-finish-load",
+                            onLoad,
+                        );
+                    } catch {}
+                }
+                loaded = !targetWin.isDestroyed();
                 pendingReady = null;
                 console.log(
                     `[GET_CLIP_WIN_TIMEOUT] Forced resolving after ${timeoutMs}ms`,
@@ -125,6 +143,7 @@ export function createClipWindowState<W extends ClipWindowLike>(
     }
 
     function reloadWindow() {
+        clearPendingTimer();
         if (!currentWindow || currentWindow.isDestroyed()) {
             return;
         }
@@ -136,6 +155,7 @@ export function createClipWindowState<W extends ClipWindowLike>(
     }
 
     function closeWindow() {
+        clearPendingTimer();
         if (currentWindow && !currentWindow.isDestroyed()) {
             currentWindow.close();
         }
