@@ -231,6 +231,16 @@ const build = {
     },
     win: {
         icon: "./assets/branding/ScreenX.ico",
+        // 代码签名（可选，缺省不签名、不伪造签名）：
+        // 有 Authenticode 证书时，通过环境变量提供，打包即自动对主程序 / 安装包 / 卸载器做签名；
+        // 未提供证书时保持未签名产物。
+        //  - CSC_CERT_FILE：.pfx / .p12 证书文件路径（或由 electron-builder 自动读取 CSC_LINK）
+        //  - CSC_KEY_PASSWORD：证书密码（或 CSC_KEY_PASSWORD 标准环境变量）
+        //  - CSC_SUBJECT_NAME：从 Windows 证书库按主题名选择证书（与证书文件二选一）
+        certificateFile: process.env.CSC_CERT_FILE || undefined,
+        certificatePassword: process.env.CSC_KEY_PASSWORD || undefined,
+        certificateSubjectName: process.env.CSC_SUBJECT_NAME || undefined,
+        signingHashAlgorithms: ["sha256"],
         target: [
             {
                 target: "nsis",
