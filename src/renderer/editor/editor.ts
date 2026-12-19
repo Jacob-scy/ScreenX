@@ -28,6 +28,7 @@ class tLog {
 import { formatAcceleratorDisplay } from "../../../lib/key";
 import openWith from "../../../lib/open_with";
 import store from "../../../lib/store/renderStore";
+import { reconstructReadingLines } from "../../../lib/ocr-layout";
 import time_format from "../../../lib/time_format";
 import { t } from "../../../lib/translate/translate";
 import type { BrowserAction, EditToolsType, setting } from "../../ShareTypes";
@@ -2771,19 +2772,24 @@ async function localOcr(
             .ocr(arg)
             .then((l) => {
                 console.log(l);
+                // 检测框按阅读顺序（先上后下、行内先左后右）重构，避免分栏/多列时
+                // 检测框顺序错乱；行粘连仍由离线 OCR 排版合并决定，见 ocr-layout.ts。
+                const rawBoxes = reconstructReadingLines(
+                    l.columns
+                        .flatMap((i) => i.src)
+                        .map((i) => ({ text: i.text, box: i.box })),
+                );
                 let t = "";
                 if (store.get("OCR.识别段落")) {
                     for (const i of l.parragraphs) {
                         t += `${i.text}\n`;
                     }
                 } else {
-                    for (const i of l.columns.flatMap((i) => i.src)) {
+                    for (const i of rawBoxes) {
                         t += `${i.text}\n`;
                     }
                 }
-                const ll = l.columns
-                    .flatMap((i) => i.src)
-                    .map((i) => ({ box: i.box, text: i.text }));
+                const ll = rawBoxes.map((i) => ({ box: i.box, text: i.text }));
                 callback(null, { raw: ll, text: t, rotate: l.docDir });
                 task.l("ocr_e");
                 task.clear();
