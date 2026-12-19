@@ -408,6 +408,12 @@ const ignoreDir = [
     "docs",
     "script",
     "test",
+    // 非运行时资产：发布站点静态文件 / 站点部署配置 / 开发草稿 / 本地打包日志 / lint 配置
+    "release-site",
+    "deploy-site",
+    "scratch",
+    "dist-r3.log",
+    "biome.json",
     "node_modules/**/*.flow",
     "node_modules/**/*.md",
     "node_modules/**/*.h", // uiohook
